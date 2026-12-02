@@ -1,10 +1,12 @@
 """Scan a domain name on the open ports of each of its IPs, discovered once per IP and cached in redis.
 
 The open ports of an IP do not depend on the name used to reach it, so a ports-only scan runs once per IP.
-The name-dependent part still runs for every domain, but only on those ports.
+The service scan runs for every domain on those ports, unless the service scan of the IP is cached:
+it is cached for 7 days when its result does not depend on the domain name.
 """
 
 import ipaddress
+import json
 import logging
 import socket
 import subprocess
@@ -12,6 +14,7 @@ from typing import Any
 
 from ostorlab.agent.mixins import agent_persist_mixin as persist_mixin
 
+from agent import generators
 from agent import nmap_options
 from agent import nmap_wrapper
 
@@ -19,6 +22,13 @@ logger = logging.getLogger(__name__)
 
 # Redis hash mapping an IP to its comma separated open ports.
 OPEN_PORTS_CACHE_KEY = b"agent_nmap_ip_open_ports"
+
+# Prefix of the redis key holding the service scan of an IP on a set of open ports.
+SERVICE_SCAN_CACHE_KEY_PREFIX = "agent_nmap_ip_service_scan"
+# Scripts whose output does not depend on the domain name: banner reads what a plain TCP service sends first.
+DOMAIN_INDEPENDENT_SCRIPTS = {"banner"}
+NORMAL_OUTPUT_REPORT_PREFIX = "Nmap scan report for "
+NORMAL_OUTPUT_COMMAND_PREFIX = "# Nmap "
 
 # Nmap reads /etc/hosts before querying DNS.
 # Pinning the domain there makes nmap scan the same IP whose open ports were cached.
@@ -36,13 +46,15 @@ def scan_domain(
     domain_name: str,
     options: nmap_options.NmapOptions,
     persist: persist_mixin.AgentPersistMixin,
+    reuse_tls_service_scan: bool = False,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name on the open ports of each of its IPv4 and IPv6 addresses.
 
     Args:
         domain_name: Domain name to scan.
         options: Options of the scan; the ports-only discovery is derived from them.
-        persist: Redis storage holding the open ports cache.
+        persist: Redis storage holding the open ports and service scan caches.
+        reuse_tls_service_scan: Reuse the service scan of IPs with TLS ports, probed with the domain as SNI.
 
     Returns:
         The XML and normal scan results of all its IPs, or None when the domain can not be
@@ -62,7 +74,11 @@ def scan_domain(
     for ip in ips:
         try:
             result = _scan_domain_on_ip(
-                domain_name=domain_name, ip=ip, options=options, persist=persist
+                domain_name=domain_name,
+                ip=ip,
+                options=options,
+                persist=persist,
+                reuse_tls_service_scan=reuse_tls_service_scan,
             )
         except (
             subprocess.CalledProcessError,
@@ -85,12 +101,22 @@ def _scan_domain_on_ip(
     ip: str,
     options: nmap_options.NmapOptions,
     persist: persist_mixin.AgentPersistMixin,
+    reuse_tls_service_scan: bool,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name pinned to one of its IPs, on the open ports of that IP."""
     open_ports = get_open_ports(ip=ip, options=options, persist=persist)
     if len(open_ports) == 0:
         logger.info("no open ports on %s (%s), skipping service scan", ip, domain_name)
         return None
+    cache_key = f"{SERVICE_SCAN_CACHE_KEY_PREFIX}:{ip}:{','.join(open_ports)}"
+    is_cacheable = _are_options_domain_independent(options=options)
+    if is_cacheable is True:
+        cached_result = _get_cached_service_scan(
+            persist=persist, cache_key=cache_key, ip=ip, domain_name=domain_name
+        )
+        if cached_result is not None:
+            logger.info("service scan of %s reused for %s", ip, domain_name)
+            return cached_result
     ip_options = nmap_options.get_open_ports_scan_options(
         options=options, open_ports=open_ports
     )
@@ -98,12 +124,122 @@ def _scan_domain_on_ip(
     logger.info("scanning domain %s on %s with options %s", domain_name, ip, ip_options)
     add_hosts_entry(ip=ip, domain_name=domain_name)
     try:
-        return client.scan_domain(
+        result = client.scan_domain(
             domain_name=domain_name,
             is_ipv6=ipaddress.ip_address(address=ip).version == 6,
         )
     finally:
         remove_hosts_entry(ip=ip, domain_name=domain_name)
+    if is_cacheable is True and _is_result_reusable(
+        scan_results=result[0], reuse_tls_service_scan=reuse_tls_service_scan
+    ):
+        _cache_service_scan(
+            persist=persist, cache_key=cache_key, domain_name=domain_name, result=result
+        )
+    return result
+
+
+def _are_options_domain_independent(options: nmap_options.NmapOptions) -> bool:
+    """Whether the scripts of the scan send nothing depending on the domain name, like a Host header."""
+    if options.script_default is True:
+        return False
+    return set(options.scripts or []) <= DOMAIN_INDEPENDENT_SCRIPTS
+
+
+def _is_result_reusable(
+    scan_results: dict[str, Any], reuse_tls_service_scan: bool
+) -> bool:
+    """Whether a result has ports and, unless TLS reuse is on, no TLS port, probed with the domain as SNI."""
+    ports = [
+        port
+        for host in _hosts(scan_results=scan_results)
+        for port in _as_list((host.get("ports") or {}).get("port"))
+    ]
+    if len(ports) == 0:
+        return False
+    if reuse_tls_service_scan is True:
+        return True
+    return all(
+        (port.get("service") or {}).get("@tunnel") != generators.TLS_TUNNEL
+        for port in ports
+    )
+
+
+def _cache_service_scan(
+    persist: persist_mixin.AgentPersistMixin,
+    cache_key: str,
+    domain_name: str,
+    result: tuple[dict[str, Any], str],
+) -> None:
+    """Store the service scan of an IP with the domain it was run for, for 7 days."""
+    scan_results, normal_results = result
+    value = json.dumps(
+        {
+            "domain_name": domain_name,
+            "scan_results": scan_results,
+            "normal_results": normal_results,
+        }
+    )
+    persist.add(key=cache_key, value=value.encode())
+    logger.info("service scan cached under %s", cache_key)
+
+
+def _get_cached_service_scan(
+    persist: persist_mixin.AgentPersistMixin,
+    cache_key: str,
+    ip: str,
+    domain_name: str,
+) -> tuple[dict[str, Any], str] | None:
+    """Return the cached service scan of an IP, rewritten as if run for the domain name."""
+    value = persist.get(key=cache_key)
+    if value is None:
+        return None
+    try:
+        cached = json.loads(value)
+    except json.JSONDecodeError as e:
+        logger.warning("could not read the cached service scan %s: %s", cache_key, e)
+        return None
+    scanned_domain = cached["domain_name"]
+    scan_results: dict[str, Any] = cached["scan_results"]
+    nmaprun = scan_results.get("nmaprun") or {}
+    nmaprun["@args"] = _replace_target(
+        text=nmaprun.get("@args", ""), scanned=scanned_domain, target=domain_name
+    )
+    for host in _hosts(scan_results=scan_results):
+        for hostname in _as_list((host.get("hostnames") or {}).get("hostname")):
+            if hostname.get("@name") == scanned_domain:
+                hostname["@name"] = domain_name
+    normal_lines = []
+    for line in str(cached["normal_results"]).split("\n"):
+        if line == f"{NORMAL_OUTPUT_REPORT_PREFIX}{scanned_domain} ({ip})":
+            line = f"{NORMAL_OUTPUT_REPORT_PREFIX}{domain_name} ({ip})"
+        elif line.startswith(NORMAL_OUTPUT_COMMAND_PREFIX) is True:
+            line = _replace_target(
+                text=line, scanned=scanned_domain, target=domain_name
+            )
+        normal_lines.append(line)
+    return scan_results, "\n".join(normal_lines)
+
+
+def _replace_target(text: str, scanned: str, target: str) -> str:
+    """Replace the scan target ending an nmap command line."""
+    if text.endswith(f" {scanned}") is False:
+        return text
+    return f"{text[: -len(scanned)]}{target}"
+
+
+def _hosts(scan_results: dict[str, Any]) -> list[dict[str, Any]]:
+    """The hosts of an nmap result."""
+    return _as_list((scan_results.get("nmaprun") or {}).get("host"))
+
+
+def _as_list(value: Any) -> list[Any]:
+    """The entries of an nmap XML element, which is a dict for one entry and empty for none."""
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    return []
 
 
 def merge_results(

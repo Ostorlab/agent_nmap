@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 import requests_mock as rq_mock
+import xmltodict
 from ostorlab.agent.message import message
 from ostorlab.utils import definitions as utils_definitions
 from pytest_mock import plugin
@@ -2497,3 +2498,295 @@ def testGetHostServices_whenHttpRunsInsideTls_returnsHttps(
 
     assert services[443] == "https"
     assert services[80] == "http-proxy"
+
+
+SHARED_IP = "35.219.200.16"
+PLAIN_PORTS_XML = (
+    '<port protocol="tcp" portid="22"><state state="open"/>'
+    '<service name="ssh" product="OpenSSH" version="8.9"/>'
+    '<script id="banner" output="SSH-2.0-OpenSSH_8.9"/></port>'
+    '<port protocol="tcp" portid="80"><state state="open"/>'
+    '<service name="http" product="Pepyaka"/></port>'
+)
+TLS_PORT_XML = (
+    '<port protocol="tcp" portid="443"><state state="open"/>'
+    '<service name="http" product="Pepyaka" tunnel="ssl"/></port>'
+)
+
+
+def _service_scan_output(
+    domain_name: str, ports_xml: str
+) -> tuple[dict[str, Any], str]:
+    """Nmap XML and normal output of a service scan of a domain pinned to the shared IP."""
+    command = f"nmap -sV -n -p 22,80 -T3 -sS -Pn --script banner {domain_name}"
+    xml = (
+        f'<nmaprun scanner="nmap" args="{command}" version="7.94">'
+        f'<host><status state="up"/><address addr="{SHARED_IP}" addrtype="ipv4"/>'
+        f'<hostnames><hostname name="{domain_name}" type="user"/></hostnames>'
+        f"<ports>{ports_xml}</ports></host></nmaprun>"
+    )
+    normal = (
+        f"# Nmap 7.94 scan initiated Wed Dec  2 15:52:00 2026 as: {command}\n"
+        f"Nmap scan report for {domain_name} ({SHARED_IP})\n"
+        "PORT   STATE SERVICE VERSION\n"
+        "22/tcp open  ssh     OpenSSH 8.9\n"
+        "|_banner: SSH-2.0-OpenSSH_8.9\n"
+    )
+    return xmltodict.parse(xml), normal
+
+
+def _process_domains_on_shared_ip(
+    agent: nmap_agent.NmapAgent,
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+    domain_names: list[str],
+    ports_xml: str,
+) -> mock.MagicMock:
+    """Process domains resolving to the shared IP; returns the mock of the nmap service scan."""
+    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
+    mocker.patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (SHARED_IP, 0))],
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
+        return_value=["22", "80"],
+    )
+    scan_domain_mock: mock.MagicMock = mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_domain",
+        side_effect=lambda domain_name, is_ipv6: _service_scan_output(
+            domain_name, ports_xml
+        ),
+    )
+    for domain_name in domain_names:
+        agent.process(
+            message.Message.from_data(
+                selector="v3.asset.domain_name", data={"name": domain_name}
+            )
+        )
+    return scan_domain_mock
+
+
+def _messages_as_json(messages: list[message.Message]) -> list[str]:
+    """Selector and data of each message, serialized for comparison."""
+    return [
+        json.dumps({"selector": m.selector, "data": m.data}, sort_keys=True)
+        for m in messages
+    ]
+
+
+def testNmapAgent_whenSecondDomainOnScannedIp_reusesServiceScanAndEmitsSameMessages(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The second domain on an IP gets the messages a fresh service scan for it would give."""
+    add_spy = mocker.spy(nmap_agent_banner_script, "add")
+
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+    first_messages = list(agent_mock)
+    agent_mock.clear()
+    nmap_agent_banner_script.process(
+        message.Message.from_data(
+            selector="v3.asset.domain_name", data={"name": "b.hosted.app"}
+        )
+    )
+
+    assert [c.kwargs["domain_name"] for c in scan_domain_mock.call_args_list] == [
+        "a.hosted.app"
+    ]
+    assert add_spy.call_args.kwargs["key"] == (
+        f"{domain_scan.SERVICE_SCAN_CACHE_KEY_PREFIX}:{SHARED_IP}:22,80"
+    )
+    assert _messages_as_json(agent_mock) == [
+        m.replace("a.hosted.app", "b.hosted.app")
+        for m in _messages_as_json(first_messages)
+    ]
+    selectors = {m.selector for m in agent_mock}
+    assert "v3.fingerprint.domain_name.service.library" in selectors
+    assert "v3.asset.domain_name.service" in selectors
+    assert "v3.asset.ip.v4.port.service" in selectors
+    assert "v3.fingerprint.ip.v4.service.library" in selectors
+    assert "v3.report.vulnerability" in selectors
+    domain_fingerprints = [
+        m.data
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.domain_name.service.library"
+    ]
+    assert all(f["name"] == "b.hosted.app" for f in domain_fingerprints) is True
+
+
+def testNmapAgent_whenFirstDomainOnIp_runsServiceScanAndEmitsItsResult(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The first domain on an IP runs the service scan on the open ports as before."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+
+    assert scan_domain_mock.call_count == 1
+    assert scan_domain_mock.call_args.kwargs == {
+        "domain_name": "a.hosted.app",
+        "is_ipv6": False,
+    }
+    assert {
+        (m.data["port"], m.data["library_name"])
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.domain_name.service.library"
+    } == {(22, "OpenSSH"), (22, "SSH-2.0-OpenSSH_8.9"), (80, "Pepyaka")}
+
+
+def testNmapAgent_whenOpenPortsOfIpChange_runsServiceScanAgain(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A cached service scan is reused only for the same set of open ports."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+    nmap_agent_banner_script.hash_add(
+        domain_scan.OPEN_PORTS_CACHE_KEY, {SHARED_IP: "22,80,8080"}
+    )
+    wrapper_init_spy = mocker.spy(nmap_wrapper.NmapWrapper, "__init__")
+
+    nmap_agent_banner_script.process(
+        message.Message.from_data(
+            selector="v3.asset.domain_name", data={"name": "b.hosted.app"}
+        )
+    )
+
+    assert [c.kwargs["domain_name"] for c in scan_domain_mock.call_args_list] == [
+        "a.hosted.app",
+        "b.hosted.app",
+    ]
+    assert wrapper_init_spy.call_args.kwargs["options"].ports == "22,80,8080"
+
+
+def testNmapAgent_whenCachedServiceScanExpired_runsServiceScanAgain(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The service scan is stored with the 7 days expiry of add; once gone, the IP is scanned again."""
+    add_spy = mocker.spy(nmap_agent_banner_script, "add")
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+    cache_key = f"{domain_scan.SERVICE_SCAN_CACHE_KEY_PREFIX}:{SHARED_IP}:22,80"
+    assert add_spy.call_count == 1
+    assert cache_key in agent_persist_mock
+    del agent_persist_mock[cache_key]
+
+    nmap_agent_banner_script.process(
+        message.Message.from_data(
+            selector="v3.asset.domain_name", data={"name": "b.hosted.app"}
+        )
+    )
+
+    assert [c.kwargs["domain_name"] for c in scan_domain_mock.call_args_list] == [
+        "a.hosted.app",
+        "b.hosted.app",
+    ]
+
+
+def testNmapAgent_whenIpHasTlsPort_runsServiceScanForEachDomain(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """TLS ports are probed with the domain as SNI, so their service scan is not reused by default."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app", "b.hosted.app"],
+        PLAIN_PORTS_XML + TLS_PORT_XML,
+    )
+
+    assert scan_domain_mock.call_count == 2
+    assert (
+        any(
+            str(key).startswith(domain_scan.SERVICE_SCAN_CACHE_KEY_PREFIX)
+            for key in agent_persist_mock
+        )
+        is False
+    )
+
+
+@pytest.mark.parametrize("nmap_agent_banner_script", [True], indirect=True)
+def testNmapAgent_whenReuseTlsServiceScanAcrossDomains_reusesServiceScanOfTlsPorts(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """With reuse_tls_service_scan_across_domains, an IP with TLS ports is scanned once."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app", "b.hosted.app"],
+        PLAIN_PORTS_XML + TLS_PORT_XML,
+    )
+
+    assert scan_domain_mock.call_count == 1
+    assert {
+        (m.data["name"], m.data["port"], m.data["schema"])
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    } == {
+        (name, port, schema)
+        for name in ("a.hosted.app", "b.hosted.app")
+        for port, schema in ((22, "ssh"), (80, "http"), (443, "https"))
+    }
+
+
+def testNmapAgent_whenDefaultScriptsRun_runsServiceScanForEachDomain(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Default scripts send the domain name, e.g. as HTTP Host header, so their scan is not reused."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_test_agent,
+        mocker,
+        tmp_path,
+        ["a.hosted.app", "b.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+
+    assert scan_domain_mock.call_count == 2
