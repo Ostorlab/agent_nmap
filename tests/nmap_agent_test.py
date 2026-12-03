@@ -583,6 +583,89 @@ def testAgentNmapOptions_whenUrlsScriptsGivent_RunScan2(
     )
 
 
+def testAgentNmap_whenVersionDetectionIntensityIsSet_scansDomainWithVersionIntensity(
+    nmap_agent_with_version_detection_intensity_factory: Callable[
+        [Any], nmap_agent.NmapAgent
+    ],
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    mocker: plugin.MockerFixture,
+    fake_output: None | dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    mocker.patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
+        return_value=["443"],
+    )
+    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
+    scan_domain_mock = mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_domain",
+        autospec=True,
+        return_value=(fake_output, HUMAN_OUTPUT),
+    )
+    test_agent = nmap_agent_with_version_detection_intensity_factory(2)
+
+    test_agent.process(domain_msg)
+
+    command = scan_domain_mock.call_args.args[0]._construct_command_domain(
+        "ostorlab.co"
+    )
+    version_detection_index = command.index("-sV")
+    assert command[version_detection_index + 1 : version_detection_index + 3] == [
+        "--version-intensity",
+        "2",
+    ]
+
+
+def testAgentNmap_whenVersionDetectionIntensityIsNotSet_scansDomainWithoutVersionIntensity(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    mocker: plugin.MockerFixture,
+    fake_output: None | dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    mocker.patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
+        return_value=["443"],
+    )
+    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
+    scan_domain_mock = mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_domain",
+        autospec=True,
+        return_value=(fake_output, HUMAN_OUTPUT),
+    )
+
+    nmap_test_agent.process(domain_msg)
+
+    command = scan_domain_mock.call_args.args[0]._construct_command_domain(
+        "ostorlab.co"
+    )
+    assert "-sV" in command
+    assert "--version-intensity" not in command
+
+
+@pytest.mark.parametrize("intensity", [-1, 10])
+def testAgentNmap_whenVersionDetectionIntensityIsOutOfRange_raisesValueError(
+    nmap_agent_with_version_detection_intensity_factory: Callable[
+        [Any], nmap_agent.NmapAgent
+    ],
+    intensity: int,
+) -> None:
+    with pytest.raises(ValueError, match="version_detection_intensity"):
+        nmap_agent_with_version_detection_intensity_factory(intensity)
+
+
 def testEmitFingerprints_whenScanFindsBanner_emitsFingerprint(
     nmap_test_agent: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2498,86 +2581,3 @@ def testGetHostServices_whenHttpRunsInsideTls_returnsHttps(
 
     assert services[443] == "https"
     assert services[80] == "http-proxy"
-
-
-def testAgentNmap_whenVersionDetectionIntensityIsSet_scansDomainWithVersionIntensity(
-    nmap_agent_with_version_detection_intensity_factory: Callable[
-        [Any], nmap_agent.NmapAgent
-    ],
-    agent_mock: list[message.Message],
-    agent_persist_mock: dict[str | bytes, str | bytes],
-    domain_msg: message.Message,
-    mocker: plugin.MockerFixture,
-    fake_output: None | dict[str, str],
-    tmp_path: pathlib.Path,
-) -> None:
-    mocker.patch(
-        "socket.getaddrinfo",
-        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
-    )
-    mocker.patch(
-        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
-        return_value=["443"],
-    )
-    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
-    scan_domain_mock = mocker.patch(
-        "agent.nmap_wrapper.NmapWrapper.scan_domain",
-        autospec=True,
-        return_value=(fake_output, HUMAN_OUTPUT),
-    )
-    test_agent = nmap_agent_with_version_detection_intensity_factory(2)
-
-    test_agent.process(domain_msg)
-
-    command = scan_domain_mock.call_args.args[0]._construct_command_domain(
-        "ostorlab.co"
-    )
-    version_detection_index = command.index("-sV")
-    assert command[version_detection_index + 1 : version_detection_index + 3] == [
-        "--version-intensity",
-        "2",
-    ]
-
-
-def testAgentNmap_whenVersionDetectionIntensityIsNotSet_scansDomainWithoutVersionIntensity(
-    nmap_test_agent: nmap_agent.NmapAgent,
-    agent_mock: list[message.Message],
-    agent_persist_mock: dict[str | bytes, str | bytes],
-    domain_msg: message.Message,
-    mocker: plugin.MockerFixture,
-    fake_output: None | dict[str, str],
-    tmp_path: pathlib.Path,
-) -> None:
-    mocker.patch(
-        "socket.getaddrinfo",
-        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
-    )
-    mocker.patch(
-        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
-        return_value=["443"],
-    )
-    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
-    scan_domain_mock = mocker.patch(
-        "agent.nmap_wrapper.NmapWrapper.scan_domain",
-        autospec=True,
-        return_value=(fake_output, HUMAN_OUTPUT),
-    )
-
-    nmap_test_agent.process(domain_msg)
-
-    command = scan_domain_mock.call_args.args[0]._construct_command_domain(
-        "ostorlab.co"
-    )
-    assert "-sV" in command
-    assert "--version-intensity" not in command
-
-
-@pytest.mark.parametrize("intensity", [-1, 10])
-def testAgentNmap_whenVersionDetectionIntensityIsOutOfRange_raisesValueError(
-    nmap_agent_with_version_detection_intensity_factory: Callable[
-        [Any], nmap_agent.NmapAgent
-    ],
-    intensity: int,
-) -> None:
-    with pytest.raises(ValueError, match="version_detection_intensity"):
-        nmap_agent_with_version_detection_intensity_factory(intensity)
