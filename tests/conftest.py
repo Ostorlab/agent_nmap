@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import socket
+from collections.abc import Callable
 from typing import Any
 from unittest import mock
 
@@ -380,6 +381,33 @@ def nmap_agent_with_invalid_scope_urls_arg(
     """Nmap Agent fixture with an invalid URLs scope regular expression."""
     del agent_persist_mock
     return _build_nmap_agent_with_scope_urls_regex("(")
+
+
+@pytest.fixture(scope="function")
+def nmap_agent_with_version_detection_intensity_factory(
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> Callable[[Any], nmap_agent.NmapAgent]:
+    """Factory of Nmap Agents with the version_detection_intensity argument set."""
+    del agent_persist_mock
+
+    def _build(intensity: Any) -> nmap_agent.NmapAgent:
+        with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+            agent_definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        agent_settings = runtime_definitions.AgentSettings(
+            key="nmap",
+            redis_url="redis://redis",
+            args=[
+                utils_definitions.Arg(
+                    name="version_detection_intensity",
+                    type="number",
+                    value=json.dumps(intensity).encode(),
+                ),
+            ],
+        )
+        return nmap_agent.NmapAgent(agent_definition, agent_settings)
+
+    return _build
 
 
 @pytest.fixture(scope="function")
