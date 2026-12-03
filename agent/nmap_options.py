@@ -53,6 +53,7 @@ class NmapOptions:
         default_factory=lambda: ["default", "banner"]
     )
     version_detection: bool = True
+    version_intensity: int | None = None
     os_detection: bool = True
     port_scanning_techniques: list[PortScanningTechnique] = dataclasses.field(
         default_factory=lambda: [
@@ -75,6 +76,10 @@ class NmapOptions:
         command_options = []
         if self.version_detection is True:
             command_options.append("-sV")
+            if self.version_intensity is not None:
+                command_options.extend(
+                    ["--version-intensity", str(self.version_intensity)]
+                )
         return command_options
 
     def _set_host_discovery_options(self) -> list[str]:

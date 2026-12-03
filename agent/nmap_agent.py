@@ -51,6 +51,10 @@ DEFAULT_MASK_IPV6 = 128
 # scan up to 65536 host
 IPV6_CIDR_LIMIT = 112
 
+# Range accepted by nmap --version-intensity.
+MIN_VERSION_DETECTION_INTENSITY = 0
+MAX_VERSION_DETECTION_INTENSITY = 9
+
 
 def _as_list(value: Any) -> list[Any]:
     """The entries of an nmap XML element, which is a dict for one entry and empty for none."""
@@ -59,6 +63,22 @@ def _as_list(value: Any) -> list[Any]:
     if isinstance(value, list):
         return value
     return []
+
+
+def _get_version_detection_intensity(value: Any) -> int | None:
+    """The nmap version intensity from the agent argument, None for nmap's default."""
+    if value is None:
+        return None
+    intensity = int(value)
+    if (
+        intensity < MIN_VERSION_DETECTION_INTENSITY
+        or intensity > MAX_VERSION_DETECTION_INTENSITY
+    ):
+        raise ValueError(
+            f"version_detection_intensity must be between {MIN_VERSION_DETECTION_INTENSITY} "
+            f"and {MAX_VERSION_DETECTION_INTENSITY}, got {value}"
+        )
+    return intensity
 
 
 class Error(Exception):
@@ -85,6 +105,11 @@ class NmapAgent(
         persist_mixin.AgentPersistMixin.__init__(self, agent_settings)
         self._scope_domain_regex: str | None = self.args.get("scope_domain_regex")
         self._scope_urls_regex: str | None = self.args.get("scope_urls_regex")
+        self._version_detection_intensity: int | None = (
+            _get_version_detection_intensity(
+                self.args.get("version_detection_intensity")
+            )
+        )
         self._vpn_config: str | None = self.args.get("vpn_config")
         self._dns_config: str | None = self.args.get("dns_config")
         self._host_timeout: int | None = self.args.get("host_timeout")
@@ -218,6 +243,7 @@ class NmapAgent(
             scripts=self.args.get("scripts"),
             script_default=self.args.get("script_default", False),
             version_detection=self.args.get("version_info", False),
+            version_intensity=self._version_detection_intensity,
             host_timeout=self._host_timeout,
         )
         client = nmap_wrapper.NmapWrapper(options)
@@ -247,6 +273,7 @@ class NmapAgent(
             scripts=self.args.get("scripts"),
             script_default=self.args.get("script_default", False),
             version_detection=self.args.get("version_info", False),
+            version_intensity=self._version_detection_intensity,
             os_detection=self.args.get("os", False),
             host_timeout=self._host_timeout,
         )

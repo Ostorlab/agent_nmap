@@ -38,6 +38,7 @@ Supported agent flags:
 * `top_ports` (`--top-ports`): Top ports to scan.
 * `no_ping` (`-Pn`): Treat all hosts as online, skip host discovery.
 * `version_info` (`-sV`): Probe open ports to determine service/version info.
+* `version_detection_intensity` (`--version-intensity`): Version detection intensity from 0 (light) to 9 (all probes).
 * `timing_template` (`-Tx`): Template of timing settings (T0, T1, ... T5)..
 * `script_default` (`-sC`): Script scan, equivalent to --script=default.
 * `scripts` (`--script`): List of scripts to run using Nmap.

@@ -351,3 +351,68 @@ def testNmapWrapper_whenDiscoveryOutputCannotBeParsed_raisesOutputParsingError(
 
     with pytest.raises(nmap_wrapper.OutputParsingError):
         client.discover_open_ports("35.219.200.16")
+
+
+def testNmapWrapper_whenVersionIntensityIsSet_addsVersionIntensityAfterVersionDetection(
+    mocker: plugin.MockerFixture,
+) -> None:
+    run_mock = mocker.patch("subprocess.run")
+    mocker.patch("builtins.open", mocker.mock_open(read_data="<nmaprun></nmaprun>"))
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        timing_template=nmap_options.TimingTemplate.T4,
+        scripts=None,
+        script_default=False,
+        version_detection=True,
+        version_intensity=2,
+        os_detection=False,
+        no_ping=True,
+    )
+    client = nmap_wrapper.NmapWrapper(options)
+
+    client.scan_domain(domain_name="ostorlab.co")
+
+    assert run_mock.call_args.args[0] == [
+        "nmap",
+        "-sV",
+        "--version-intensity",
+        "2",
+        "-n",
+        "-p",
+        "443",
+        "-T4",
+        "-sS",
+        "-Pn",
+        "-oX",
+        "/tmp/xmloutput",
+        "-oN",
+        "/tmp/normal",
+        "ostorlab.co",
+    ]
+
+
+def testNmapOptions_whenVersionDetectionIsOff_doesNotAddVersionIntensity() -> None:
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        scripts=None,
+        version_detection=False,
+        version_intensity=2,
+        os_detection=False,
+    )
+
+    assert "--version-intensity" not in options.command_options
+
+
+def testNmapOptions_whenVersionIntensityIsNotSet_doesNotAddVersionIntensity() -> None:
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        scripts=None,
+        version_detection=True,
+        os_detection=False,
+    )
+
+    assert "-sV" in options.command_options
+    assert "--version-intensity" not in options.command_options
