@@ -132,6 +132,14 @@ args:
     type: "number"
     description: "Host timeout in seconds."
     value: 900
+  - name: "reuse_service_scan_across_domains"
+    type: "boolean"
+    description: "Reuse for 7 days the service scan of an IP for the other domains on that IP, when the scan sends nothing that depends on the domain name."
+    value: false
+  - name: "reuse_tls_service_scan_across_domains"
+    type: "boolean"
+    description: "When reuse_service_scan_across_domains is true, also reuse the service scan of an IP with TLS ports for the other domains on that IP. Nmap probes TLS ports with the domain as SNI, so a server picking its backend by SNI may answer differently for another domain."
+    value: false
   - name: "vpn_config"
     type: "string"
     description: "Vpn configuration."

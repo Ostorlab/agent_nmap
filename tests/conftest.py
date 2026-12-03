@@ -554,3 +554,35 @@ def invalid_domain_msg() -> message.Message:
     return message.Message.from_data(
         selector="v3.asset.domain_name", data={"name": "-ostorlab.co"}
     )
+
+
+@pytest.fixture(scope="function")
+def nmap_agent_banner_script(
+    request: Any,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> nmap_agent.NmapAgent:
+    """Nmap agent running the banner script; the param maps argument names to values overriding the defaults."""
+    del agent_persist_mock
+    args_values: dict[str, Any] = {"script_default": False, "scripts": ["banner"]}
+    args_values.update(getattr(request, "param", {}))
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/nmap_agent",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            args=[
+                utils_definitions.Arg(
+                    name=name,
+                    type="array" if isinstance(value, list) else "boolean",
+                    value=json.dumps(value).encode(),
+                )
+                for name, value in args_values.items()
+            ],
+            healthcheck_port=5301,
+            redis_url="redis://guest:guest@localhost:6379",
+        )
+
+        agent = nmap_agent.NmapAgent(definition, settings)
+        return agent
