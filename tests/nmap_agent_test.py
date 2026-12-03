@@ -2508,6 +2508,9 @@ PLAIN_PORTS_XML = (
     '<port protocol="tcp" portid="80"><state state="open"/>'
     '<service name="http" product="Pepyaka"/></port>'
 )
+UNIDENTIFIED_PORT_XML = (
+    '<port protocol="tcp" portid="8443"><state state="open"/></port>'
+)
 TLS_PORT_XML = (
     '<port protocol="tcp" portid="443"><state state="open"/>'
     '<service name="http" product="Pepyaka" tunnel="ssl"/></port>'
@@ -2858,3 +2861,56 @@ def testNmapAgent_whenReuseServiceScanAcrossDomainsUnset_runsServiceScanForEachD
         )
         is False
     )
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
+def testNmapAgent_whenIpHasUnidentifiedService_runsServiceScanForEachDomain(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A port with no identified service may be TLS, so its service scan is not reused by default."""
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app", "b.hosted.app"],
+        PLAIN_PORTS_XML + UNIDENTIFIED_PORT_XML,
+    )
+
+    assert scan_domain_mock.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
+def testNmapAgent_whenCachedServiceScanIncomplete_runsServiceScanAgain(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A cached entry missing a field is ignored and the IP is scanned again."""
+    cache_key = f"{domain_scan.SERVICE_SCAN_CACHE_KEY_PREFIX}:{SHARED_IP}:22,80"
+    agent_persist_mock[cache_key] = json.dumps({"domain_name": "a.hosted.app"})
+
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["b.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+
+    assert [c.kwargs["domain_name"] for c in scan_domain_mock.call_args_list] == [
+        "b.hosted.app"
+    ]

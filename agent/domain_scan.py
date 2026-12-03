@@ -27,6 +27,7 @@ OPEN_PORTS_CACHE_KEY = b"agent_nmap_ip_open_ports"
 SERVICE_SCAN_CACHE_KEY_PREFIX = "agent_nmap_ip_service_scan"
 # Scripts whose output does not depend on the domain name: banner reads what a plain TCP service sends first.
 DOMAIN_INDEPENDENT_SCRIPTS = {"banner"}
+CACHED_SERVICE_SCAN_FIELDS = {"domain_name", "scan_results", "normal_results"}
 NORMAL_OUTPUT_REPORT_PREFIX = "Nmap scan report for "
 NORMAL_OUTPUT_COMMAND_PREFIX = "# Nmap "
 
@@ -156,7 +157,7 @@ def _are_options_domain_independent(options: nmap_options.NmapOptions) -> bool:
 def _is_result_reusable(
     scan_results: dict[str, Any], reuse_tls_service_scan: bool
 ) -> bool:
-    """Whether a result has ports and, unless TLS reuse is on, no TLS port, probed with the domain as SNI."""
+    """Whether a result has ports and, unless TLS reuse is on, only identified non-TLS services."""
     ports = [
         port
         for host in _hosts(scan_results=scan_results)
@@ -167,7 +168,8 @@ def _is_result_reusable(
     if reuse_tls_service_scan is True:
         return True
     return all(
-        (port.get("service") or {}).get("@tunnel") != generators.TLS_TUNNEL
+        isinstance(port.get("service"), dict)
+        and port["service"].get("@tunnel") != generators.TLS_TUNNEL
         for port in ports
     )
 
@@ -205,6 +207,12 @@ def _get_cached_service_scan(
         cached = json.loads(value)
     except json.JSONDecodeError as e:
         logger.warning("could not read the cached service scan %s: %s", cache_key, e)
+        return None
+    if (
+        isinstance(cached, dict) is False
+        or CACHED_SERVICE_SCAN_FIELDS.issubset(cached.keys()) is False
+    ):
+        logger.warning("cached service scan %s is incomplete", cache_key)
         return None
     scanned_domain = cached["domain_name"]
     scan_results: dict[str, Any] = cached["scan_results"]
