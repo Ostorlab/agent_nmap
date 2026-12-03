@@ -2575,6 +2575,11 @@ def _messages_as_json(messages: list[message.Message]) -> list[str]:
     ]
 
 
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
 def testNmapAgent_whenSecondDomainOnScannedIp_reusesServiceScanAndEmitsSameMessages(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2652,6 +2657,11 @@ def testNmapAgent_whenFirstDomainOnIp_runsServiceScanAndEmitsItsResult(
     } == {(22, "OpenSSH"), (22, "SSH-2.0-OpenSSH_8.9"), (80, "Pepyaka")}
 
 
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
 def testNmapAgent_whenOpenPortsOfIpChange_runsServiceScanAgain(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2685,6 +2695,11 @@ def testNmapAgent_whenOpenPortsOfIpChange_runsServiceScanAgain(
     assert wrapper_init_spy.call_args.kwargs["options"].ports == "22,80,8080"
 
 
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
 def testNmapAgent_whenCachedServiceScanExpired_runsServiceScanAgain(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2718,6 +2733,11 @@ def testNmapAgent_whenCachedServiceScanExpired_runsServiceScanAgain(
     ]
 
 
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True}],
+    indirect=True,
+)
 def testNmapAgent_whenIpHasTlsPort_runsServiceScanForEachDomain(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2744,7 +2764,16 @@ def testNmapAgent_whenIpHasTlsPort_runsServiceScanForEachDomain(
     )
 
 
-@pytest.mark.parametrize("nmap_agent_banner_script", [True], indirect=True)
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [
+        {
+            "reuse_service_scan_across_domains": True,
+            "reuse_tls_service_scan_across_domains": True,
+        }
+    ],
+    indirect=True,
+)
 def testNmapAgent_whenReuseTlsServiceScanAcrossDomains_reusesServiceScanOfTlsPorts(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -2752,7 +2781,7 @@ def testNmapAgent_whenReuseTlsServiceScanAcrossDomains_reusesServiceScanOfTlsPor
     mocker: plugin.MockerFixture,
     tmp_path: pathlib.Path,
 ) -> None:
-    """With reuse_tls_service_scan_across_domains, an IP with TLS ports is scanned once."""
+    """With both reuse arguments, an IP with TLS ports is scanned once."""
     scan_domain_mock = _process_domains_on_shared_ip(
         nmap_agent_banner_script,
         mocker,
@@ -2773,8 +2802,13 @@ def testNmapAgent_whenReuseTlsServiceScanAcrossDomains_reusesServiceScanOfTlsPor
     }
 
 
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"reuse_service_scan_across_domains": True, "script_default": True}],
+    indirect=True,
+)
 def testNmapAgent_whenDefaultScriptsRun_runsServiceScanForEachDomain(
-    nmap_test_agent: nmap_agent.NmapAgent,
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
@@ -2782,7 +2816,7 @@ def testNmapAgent_whenDefaultScriptsRun_runsServiceScanForEachDomain(
 ) -> None:
     """Default scripts send the domain name, e.g. as HTTP Host header, so their scan is not reused."""
     scan_domain_mock = _process_domains_on_shared_ip(
-        nmap_test_agent,
+        nmap_agent_banner_script,
         mocker,
         tmp_path,
         ["a.hosted.app", "b.hosted.app"],
@@ -2790,3 +2824,37 @@ def testNmapAgent_whenDefaultScriptsRun_runsServiceScanForEachDomain(
     )
 
     assert scan_domain_mock.call_count == 2
+
+
+def testNmapAgent_whenReuseServiceScanAcrossDomainsUnset_runsServiceScanForEachDomainWithoutCache(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """By default the service scan runs for every domain and nothing is read from or written to its cache."""
+    add_spy = mocker.spy(nmap_agent_banner_script, "add")
+    get_spy = mocker.spy(nmap_agent_banner_script, "get")
+
+    scan_domain_mock = _process_domains_on_shared_ip(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["a.hosted.app", "b.hosted.app"],
+        PLAIN_PORTS_XML,
+    )
+
+    assert [c.kwargs["domain_name"] for c in scan_domain_mock.call_args_list] == [
+        "a.hosted.app",
+        "b.hosted.app",
+    ]
+    assert add_spy.call_count == 0
+    assert get_spy.call_count == 0
+    assert (
+        any(
+            str(key).startswith(domain_scan.SERVICE_SCAN_CACHE_KEY_PREFIX)
+            for key in agent_persist_mock
+        )
+        is False
+    )

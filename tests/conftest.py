@@ -562,8 +562,10 @@ def nmap_agent_banner_script(
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
 ) -> nmap_agent.NmapAgent:
-    """Nmap agent running only the banner script; the param sets reuse_tls_service_scan_across_domains."""
+    """Nmap agent running the banner script; the param maps argument names to values overriding the defaults."""
     del agent_persist_mock
+    args_values: dict[str, Any] = {"script_default": False, "scripts": ["banner"]}
+    args_values.update(getattr(request, "param", {}))
     with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
         definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
         settings = runtime_definitions.AgentSettings(
@@ -572,20 +574,11 @@ def nmap_agent_banner_script(
             bus_exchange_topic="NA",
             args=[
                 utils_definitions.Arg(
-                    name="script_default",
-                    type="boolean",
-                    value=json.dumps(False).encode(),
-                ),
-                utils_definitions.Arg(
-                    name="scripts",
-                    type="array",
-                    value=json.dumps(["banner"]).encode(),
-                ),
-                utils_definitions.Arg(
-                    name="reuse_tls_service_scan_across_domains",
-                    type="boolean",
-                    value=json.dumps(getattr(request, "param", False)).encode(),
-                ),
+                    name=name,
+                    type="array" if isinstance(value, list) else "boolean",
+                    value=json.dumps(value).encode(),
+                )
+                for name, value in args_values.items()
             ],
             healthcheck_port=5301,
             redis_url="redis://guest:guest@localhost:6379",

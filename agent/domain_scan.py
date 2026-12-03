@@ -1,8 +1,8 @@
 """Scan a domain name on the open ports of each of its IPs, discovered once per IP and cached in redis.
 
 The open ports of an IP do not depend on the name used to reach it, so a ports-only scan runs once per IP.
-The service scan runs for every domain on those ports, unless the service scan of the IP is cached:
-it is cached for 7 days when its result does not depend on the domain name.
+The service scan runs for every domain on those ports; with service scan reuse on, the service scan of an IP
+is cached for 7 days when its result does not depend on the domain name.
 """
 
 import ipaddress
@@ -46,6 +46,7 @@ def scan_domain(
     domain_name: str,
     options: nmap_options.NmapOptions,
     persist: persist_mixin.AgentPersistMixin,
+    reuse_service_scan: bool = False,
     reuse_tls_service_scan: bool = False,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name on the open ports of each of its IPv4 and IPv6 addresses.
@@ -54,7 +55,8 @@ def scan_domain(
         domain_name: Domain name to scan.
         options: Options of the scan; the ports-only discovery is derived from them.
         persist: Redis storage holding the open ports and service scan caches.
-        reuse_tls_service_scan: Reuse the service scan of IPs with TLS ports, probed with the domain as SNI.
+        reuse_service_scan: Reuse the cached service scan of an IP for the other domains on that IP.
+        reuse_tls_service_scan: With reuse_service_scan, also reuse the service scan of IPs with TLS ports.
 
     Returns:
         The XML and normal scan results of all its IPs, or None when the domain can not be
@@ -78,6 +80,7 @@ def scan_domain(
                 ip=ip,
                 options=options,
                 persist=persist,
+                reuse_service_scan=reuse_service_scan,
                 reuse_tls_service_scan=reuse_tls_service_scan,
             )
         except (
@@ -101,6 +104,7 @@ def _scan_domain_on_ip(
     ip: str,
     options: nmap_options.NmapOptions,
     persist: persist_mixin.AgentPersistMixin,
+    reuse_service_scan: bool,
     reuse_tls_service_scan: bool,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name pinned to one of its IPs, on the open ports of that IP."""
@@ -109,7 +113,10 @@ def _scan_domain_on_ip(
         logger.info("no open ports on %s (%s), skipping service scan", ip, domain_name)
         return None
     cache_key = f"{SERVICE_SCAN_CACHE_KEY_PREFIX}:{ip}:{','.join(open_ports)}"
-    is_cacheable = _are_options_domain_independent(options=options)
+    is_cacheable = (
+        reuse_service_scan is True
+        and _are_options_domain_independent(options=options) is True
+    )
     if is_cacheable is True:
         cached_result = _get_cached_service_scan(
             persist=persist, cache_key=cache_key, ip=ip, domain_name=domain_name

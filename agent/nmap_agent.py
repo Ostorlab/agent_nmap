@@ -88,6 +88,9 @@ class NmapAgent(
         self._vpn_config: str | None = self.args.get("vpn_config")
         self._dns_config: str | None = self.args.get("dns_config")
         self._host_timeout: int | None = self.args.get("host_timeout")
+        self._reuse_service_scan_across_domains: bool = self.args.get(
+            "reuse_service_scan_across_domains", False
+        )
         self._reuse_tls_service_scan_across_domains: bool = self.args.get(
             "reuse_tls_service_scan_across_domains", False
         )
@@ -227,7 +230,7 @@ class NmapAgent(
         """Scan a domain name.
 
         Port discovery is done once per resolved IP address and cached in redis.
-        The service scan runs on the cached open ports, or is reused from another domain on the same IP.
+        The service scan runs on the cached open ports, or is reused from another domain on the same IP when enabled.
 
         Returns:
             The scan results, or None when the domain can not be resolved or its IP has no
@@ -251,6 +254,7 @@ class NmapAgent(
             domain_name=domain_name,
             options=options,
             persist=self,
+            reuse_service_scan=self._reuse_service_scan_across_domains,
             reuse_tls_service_scan=self._reuse_tls_service_scan_across_domains,
         )
 
