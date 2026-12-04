@@ -144,6 +144,14 @@ args:
     type: "boolean"
     description: "When reuse_service_scan_across_domains is true, also reuse the service scan of an IP with TLS ports for the other domains on that IP. Nmap probes TLS ports with the domain as SNI, so a server picking its backend by SNI may answer differently for another domain."
     value: false
+  - name: "identify_web_port_services"
+    type: "boolean"
+    description: "Run version detection and scripts on the web ports (80, 443, 8080, 8443) of the IPs of a domain. When false, these ports get a ports-only scan and are reported with the service name of their port number, without product, version or banner; the other ports keep the full scan."
+    value: true
+  - name: "report_network_scan_findings"
+    type: "boolean"
+    description: "Report the open ports of each scanned host and domain as a Network Port Scan vulnerability. When false, only the services and fingerprints are emitted."
+    value: true
   - name: "vpn_config"
     type: "string"
     description: "Vpn configuration."

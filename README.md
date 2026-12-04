@@ -43,6 +43,8 @@ Supported agent flags:
 * `script_default` (`-sC`): Script scan, equivalent to --script=default.
 * `scripts` (`--script`): List of scripts to run using Nmap.
 * `os` (`--os`): Enable OS detection
+* `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of a domain's IPs; when false, they get a ports-only scan.
+* `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability.
 
 
  ### Install directly from OXO agent store

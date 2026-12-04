@@ -28,6 +28,8 @@ SERVICE_SCAN_CACHE_KEY_PREFIX = "agent_nmap_ip_service_scan"
 # Scripts whose output does not depend on the domain name: banner reads what a plain TCP service sends first.
 DOMAIN_INDEPENDENT_SCRIPTS = {"banner"}
 CACHED_SERVICE_SCAN_FIELDS = {"domain_name", "scan_results", "normal_results"}
+# Ports of web servers, which send nothing before a request and whose server the web agents already read.
+WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
 NORMAL_OUTPUT_REPORT_PREFIX = "Nmap scan report for "
 NORMAL_OUTPUT_COMMAND_PREFIX = "# Nmap "
 
@@ -49,6 +51,7 @@ def scan_domain(
     persist: persist_mixin.AgentPersistMixin,
     reuse_service_scan: bool = False,
     reuse_tls_service_scan: bool = False,
+    identify_web_port_services: bool = True,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name on the open ports of each of its IPv4 and IPv6 addresses.
 
@@ -58,6 +61,8 @@ def scan_domain(
         persist: Redis storage holding the open ports and service scan caches.
         reuse_service_scan: Reuse the cached service scan of an IP for the other domains on that IP.
         reuse_tls_service_scan: With reuse_service_scan, also reuse the service scan of IPs with TLS ports.
+        identify_web_port_services: Run version detection and scripts on the web ports; when False, they get a
+            ports-only scan.
 
     Returns:
         The XML and normal scan results of all its IPs, or None when the domain can not be
@@ -83,6 +88,7 @@ def scan_domain(
                 persist=persist,
                 reuse_service_scan=reuse_service_scan,
                 reuse_tls_service_scan=reuse_tls_service_scan,
+                identify_web_port_services=identify_web_port_services,
             )
         except (
             subprocess.CalledProcessError,
@@ -107,6 +113,7 @@ def _scan_domain_on_ip(
     persist: persist_mixin.AgentPersistMixin,
     reuse_service_scan: bool,
     reuse_tls_service_scan: bool,
+    identify_web_port_services: bool,
 ) -> tuple[dict[str, Any], str] | None:
     """Scan a domain name pinned to one of its IPs, on the open ports of that IP."""
     open_ports = get_open_ports(ip=ip, options=options, persist=persist)
@@ -125,19 +132,30 @@ def _scan_domain_on_ip(
         if cached_result is not None:
             logger.info("service scan of %s reused for %s", ip, domain_name)
             return cached_result
-    ip_options = nmap_options.get_open_ports_scan_options(
-        options=options, open_ports=open_ports
+    scans_options = _get_service_scans_options(
+        options=options,
+        open_ports=open_ports,
+        identify_web_port_services=identify_web_port_services,
     )
-    client = nmap_wrapper.NmapWrapper(options=ip_options)
-    logger.info("scanning domain %s on %s with options %s", domain_name, ip, ip_options)
+    results: list[tuple[dict[str, Any], str]] = []
     add_hosts_entry(ip=ip, domain_name=domain_name)
     try:
-        result = client.scan_domain(
-            domain_name=domain_name,
-            is_ipv6=ipaddress.ip_address(address=ip).version == 6,
-        )
+        for scan_options in scans_options:
+            logger.info(
+                "scanning domain %s on %s with options %s",
+                domain_name,
+                ip,
+                scan_options,
+            )
+            results.append(
+                nmap_wrapper.NmapWrapper(options=scan_options).scan_domain(
+                    domain_name=domain_name,
+                    is_ipv6=ipaddress.ip_address(address=ip).version == 6,
+                )
+            )
     finally:
         remove_hosts_entry(ip=ip, domain_name=domain_name)
+    result = results[0] if len(results) == 1 else merge_results(results=results)
     if is_cacheable is True and _is_result_reusable(
         scan_results=result[0], reuse_tls_service_scan=reuse_tls_service_scan
     ):
@@ -145,6 +163,41 @@ def _scan_domain_on_ip(
             persist=persist, cache_key=cache_key, domain_name=domain_name, result=result
         )
     return result
+
+
+def _get_service_scans_options(
+    options: nmap_options.NmapOptions,
+    open_ports: list[str],
+    identify_web_port_services: bool,
+) -> list[nmap_options.NmapOptions]:
+    """The options of the scans covering the open ports of an IP.
+
+    One service scan of all the open ports, or, when the services of the web ports are not identified, a ports-only
+    scan of the web ports, which nmap names after their port number, and a service scan of the other ports.
+    """
+    if identify_web_port_services is True:
+        return [
+            nmap_options.get_open_ports_scan_options(
+                options=options, open_ports=open_ports
+            )
+        ]
+    web_ports = [port for port in open_ports if port in WEB_PORTS]
+    other_ports = [port for port in open_ports if port not in WEB_PORTS]
+    scans_options: list[nmap_options.NmapOptions] = []
+    if len(web_ports) > 0:
+        scans_options.append(
+            nmap_options.get_open_ports_scan_options(
+                options=nmap_options.get_port_discovery_options(options=options),
+                open_ports=web_ports,
+            )
+        )
+    if len(other_ports) > 0:
+        scans_options.append(
+            nmap_options.get_open_ports_scan_options(
+                options=options, open_ports=other_ports
+            )
+        )
+    return scans_options
 
 
 def _are_options_domain_independent(options: nmap_options.NmapOptions) -> bool:
