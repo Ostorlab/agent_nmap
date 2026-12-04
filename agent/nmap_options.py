@@ -9,6 +9,10 @@ import requests
 
 logger = logging.getLogger(__name__)
 
+# Ports of web servers, which send nothing before a request and whose server the web agents already read.
+WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
+MAX_PORT = 65535
+
 
 class TimingTemplate(enum.Enum):
     """Timing config template"""
@@ -63,6 +67,8 @@ class NmapOptions:
     no_ping: bool = True
     privileged: bool | None = None
     host_timeout: int | None = None
+    # Ports the banner script runs on, in the syntax of -p; all ports when None.
+    banner_ports: str | None = None
 
     def _set_os_detection_option(self) -> list[str]:
         """Appends the os detection option to the list of nmap options."""
@@ -137,9 +143,14 @@ class NmapOptions:
 
     def _set_scripts(self) -> list[str]:
         if self.scripts is not None and len(self.scripts) > 0:
-            return self._run_scripts_command(self.scripts)
+            return self._run_scripts_command(self.scripts) + self._set_banner_ports()
         else:
             return []
+
+    def _set_banner_ports(self) -> list[str]:
+        if self.banner_ports is None or "banner" not in (self.scripts or []):
+            return []
+        return ["--script-args", f"banner.ports={self.banner_ports}"]
 
     def _run_scripts_command(self, scripts: list[str]) -> list[str]:
         """Run nmap scan on the provided scripts"""
@@ -178,6 +189,18 @@ class NmapOptions:
         command_options.extend(self._set_script_default())
         command_options.extend(self._set_host_timeout())
         return command_options
+
+
+def get_ports_except_web_ports() -> str:
+    """Every TCP port but the web ports, as port ranges in the syntax of -p."""
+    ranges = []
+    start = 1
+    for port in sorted(int(web_port) for web_port in WEB_PORTS):
+        if start < port:
+            ranges.append(f"{start}-{port - 1}")
+        start = port + 1
+    ranges.append(f"{start}-{MAX_PORT}")
+    return ",".join(ranges)
 
 
 def get_port_discovery_options(options: NmapOptions) -> NmapOptions:

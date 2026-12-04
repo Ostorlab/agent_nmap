@@ -28,8 +28,6 @@ SERVICE_SCAN_CACHE_KEY_PREFIX = "agent_nmap_ip_service_scan"
 # Scripts whose output does not depend on the domain name: banner reads what a plain TCP service sends first.
 DOMAIN_INDEPENDENT_SCRIPTS = {"banner"}
 CACHED_SERVICE_SCAN_FIELDS = {"domain_name", "scan_results", "normal_results"}
-# Ports of web servers, which send nothing before a request and whose server the web agents already read.
-WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
 NORMAL_OUTPUT_REPORT_PREFIX = "Nmap scan report for "
 NORMAL_OUTPUT_COMMAND_PREFIX = "# Nmap "
 
@@ -181,8 +179,8 @@ def _get_service_scans_options(
                 options=options, open_ports=open_ports
             )
         ]
-    web_ports = [port for port in open_ports if port in WEB_PORTS]
-    other_ports = [port for port in open_ports if port not in WEB_PORTS]
+    web_ports = [port for port in open_ports if port in nmap_options.WEB_PORTS]
+    other_ports = [port for port in open_ports if port not in nmap_options.WEB_PORTS]
     scans_options: list[nmap_options.NmapOptions] = []
     if len(web_ports) > 0:
         scans_options.append(

@@ -44,6 +44,7 @@ Supported agent flags:
 * `scripts` (`--script`): List of scripts to run using Nmap.
 * `os` (`--os`): Enable OS detection
 * `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of a domain's IPs; when false, they get a ports-only scan.
+* `skip_banner_on_web_ports` (`--script-args banner.ports`): Run the banner script on every port but the web ports (80, 443, 8080, 8443).
 * `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability.
 
 

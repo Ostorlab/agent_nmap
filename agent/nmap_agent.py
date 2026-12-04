@@ -125,6 +125,11 @@ class NmapAgent(
         self._report_network_scan_findings: bool = self.args.get(
             "report_network_scan_findings", True
         )
+        self._banner_ports: str | None = (
+            nmap_options.get_ports_except_web_ports()
+            if self.args.get("skip_banner_on_web_ports", False) is True
+            else None
+        )
 
         self.should_start_mcp_server: bool = self.args.get(
             "should_start_mcp_server", False
@@ -253,6 +258,7 @@ class NmapAgent(
             version_detection=self.args.get("version_info", False),
             version_intensity=self._version_detection_intensity,
             host_timeout=self._host_timeout,
+            banner_ports=self._banner_ports,
         )
         client = nmap_wrapper.NmapWrapper(options)
 
@@ -284,6 +290,7 @@ class NmapAgent(
             version_intensity=self._version_detection_intensity,
             os_detection=self.args.get("os", False),
             host_timeout=self._host_timeout,
+            banner_ports=self._banner_ports,
         )
         return domain_scan.scan_domain(
             domain_name=domain_name,

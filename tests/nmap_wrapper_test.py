@@ -416,3 +416,42 @@ def testNmapOptions_whenVersionIntensityIsNotSet_doesNotAddVersionIntensity() ->
 
     assert "-sV" in options.command_options
     assert "--version-intensity" not in options.command_options
+
+
+def testNmapOptions_whenBannerPortsSet_limitsTheBannerScriptToThesePorts() -> None:
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        scripts=["banner"],
+        os_detection=False,
+        banner_ports="1-79",
+    )
+
+    command_options = options.command_options
+
+    script_index = command_options.index("--script")
+    assert command_options[script_index : script_index + 4] == [
+        "--script",
+        "banner",
+        "--script-args",
+        "banner.ports=1-79",
+    ]
+
+
+def testNmapOptions_whenBannerScriptDoesNotRun_doesNotAddBannerPorts() -> None:
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        scripts=None,
+        os_detection=False,
+        banner_ports="1-79",
+    )
+
+    assert "--script-args" not in options.command_options
+
+
+def testGetPortsExceptWebPorts_returnsEveryPortButTheWebPorts() -> None:
+    assert (
+        nmap_options.get_ports_except_web_ports()
+        == "1-79,81-442,444-8079,8081-8442,8444-65535"
+    )

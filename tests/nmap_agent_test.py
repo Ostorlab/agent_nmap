@@ -3203,3 +3203,69 @@ def testNmapAgent_whenNetworkScanFindingsNotReportedOnIp_emitsServicesWithoutVul
     nmap_agent_banner_script.process(ipv4_msg)
 
     assert [m.selector for m in agent_mock] == ["v3.asset.ip.v4.port.service"]
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"skip_banner_on_web_ports": True}],
+    indirect=True,
+)
+def testNmapAgent_whenBannerSkippedOnWebPortsForIp_runsTheBannerScriptOnTheOtherPorts(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The IP scan keeps the banner script, limited to every port but the web ports."""
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(JSON_OUTPUT, HUMAN_OUTPUT),
+    )
+    wrapper_init_spy = mocker.spy(nmap_wrapper.NmapWrapper, "__init__")
+
+    nmap_agent_banner_script.process(ipv4_msg)
+
+    options = wrapper_init_spy.call_args.args[1]
+    assert options.banner_ports == nmap_options.get_ports_except_web_ports()
+    assert "banner.ports=1-79,81-442,444-8079,8081-8442,8444-65535" in (
+        options.command_options
+    )
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"skip_banner_on_web_ports": True}],
+    indirect=True,
+)
+def testNmapAgent_whenBannerSkippedOnWebPortsForDomain_limitsTheBannerScriptOfTheServiceScan(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The service scan of a domain runs the banner script on every port but the web ports."""
+    scans_options = _process_domain_with_open_ports(
+        nmap_agent_banner_script, mocker, tmp_path, ["22", "80"], [PLAIN_PORTS_XML]
+    )
+
+    assert [o.banner_ports for o in scans_options] == [
+        nmap_options.get_ports_except_web_ports()
+    ]
+
+
+def testNmapAgent_whenBannerNotSkippedOnWebPortsByDefault_runsTheBannerScriptOnAllPorts(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """By default the banner script runs on every port."""
+    scans_options = _process_domain_with_open_ports(
+        nmap_agent_banner_script, mocker, tmp_path, ["22", "80"], [PLAIN_PORTS_XML]
+    )
+
+    assert [o.banner_ports for o in scans_options] == [None]
+    assert "--script-args" not in scans_options[0].command_options
