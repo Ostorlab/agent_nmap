@@ -65,6 +65,11 @@ def _as_list(value: Any) -> list[Any]:
     return []
 
 
+def _is_single_address(host: str, mask: int) -> bool:
+    """Whether the network of a host and mask holds one address."""
+    return ipaddress.ip_network(f"{host}/{mask}", strict=False).num_addresses == 1
+
+
 def _get_version_detection_intensity(value: Any) -> int | None:
     """The nmap version intensity from the agent argument, None for nmap's default."""
     if value is None:
@@ -122,6 +127,8 @@ class NmapAgent(
         self._identify_web_port_services: bool = self.args.get(
             "identify_web_port_services", True
         )
+        # None when unset: IP assets then get OS detection and domain names do not.
+        self._os_detection: bool | None = self.args.get("os")
         self._report_network_scan_findings: bool = self.args.get(
             "report_network_scan_findings", True
         )
@@ -257,9 +264,20 @@ class NmapAgent(
             script_default=self.args.get("script_default", False),
             version_detection=self.args.get("version_info", False),
             version_intensity=self._version_detection_intensity,
+            os_detection=self._os_detection is not False,
             host_timeout=self._host_timeout,
             banner_ports=self._banner_ports,
         )
+        if self._identify_web_port_services is False and _is_single_address(
+            host=host, mask=mask
+        ):
+            logger.info(
+                "scanning target %s/%s in two steps with options %s",
+                host,
+                mask,
+                options,
+            )
+            return domain_scan.scan_ip(ip=host, mask=mask, options=options)
         client = nmap_wrapper.NmapWrapper(options)
 
         logger.info("scanning target %s/%s with options %s", host, mask, options)
@@ -288,7 +306,7 @@ class NmapAgent(
             script_default=self.args.get("script_default", False),
             version_detection=self.args.get("version_info", False),
             version_intensity=self._version_detection_intensity,
-            os_detection=self.args.get("os", False),
+            os_detection=self._os_detection is True,
             host_timeout=self._host_timeout,
             banner_ports=self._banner_ports,
         )
