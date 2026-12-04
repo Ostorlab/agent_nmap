@@ -119,6 +119,17 @@ class NmapAgent(
         self._reuse_tls_service_scan_across_domains: bool = self.args.get(
             "reuse_tls_service_scan_across_domains", False
         )
+        self._identify_web_port_services: bool = self.args.get(
+            "identify_web_port_services", True
+        )
+        self._report_network_scan_findings: bool = self.args.get(
+            "report_network_scan_findings", True
+        )
+        self._banner_ports: str | None = (
+            nmap_options.get_ports_except_web_ports()
+            if self.args.get("skip_banner_on_web_ports", False) is True
+            else None
+        )
 
         self.should_start_mcp_server: bool = self.args.get(
             "should_start_mcp_server", False
@@ -199,7 +210,8 @@ class NmapAgent(
                 logger.info("scan results %s", scan_results)
 
                 self._emit_services(scan_results, domain_name)
-                self._emit_network_scan_finding(scan_results, normal_results)
+                if self._report_network_scan_findings is True:
+                    self._emit_network_scan_finding(scan_results, normal_results)
                 self._emit_fingerprints(scan_results, domain_name)
         elif domain_name is not None:
             if self._is_url_in_scope(self._prepare_target_url(message)) is False:
@@ -226,7 +238,8 @@ class NmapAgent(
             logger.info("scan results %s", scan_results)
 
             self._emit_services(scan_results, domain_name)
-            self._emit_network_scan_finding(scan_results, normal_results)
+            if self._report_network_scan_findings is True:
+                self._emit_network_scan_finding(scan_results, normal_results)
             self._emit_fingerprints(scan_results, domain_name)
         else:
             logger.error("Neither host or domain are set.")
@@ -245,6 +258,7 @@ class NmapAgent(
             version_detection=self.args.get("version_info", False),
             version_intensity=self._version_detection_intensity,
             host_timeout=self._host_timeout,
+            banner_ports=self._banner_ports,
         )
         client = nmap_wrapper.NmapWrapper(options)
 
@@ -276,6 +290,7 @@ class NmapAgent(
             version_intensity=self._version_detection_intensity,
             os_detection=self.args.get("os", False),
             host_timeout=self._host_timeout,
+            banner_ports=self._banner_ports,
         )
         return domain_scan.scan_domain(
             domain_name=domain_name,
@@ -283,6 +298,7 @@ class NmapAgent(
             persist=self,
             reuse_service_scan=self._reuse_service_scan_across_domains,
             reuse_tls_service_scan=self._reuse_tls_service_scan_across_domains,
+            identify_web_port_services=self._identify_web_port_services,
         )
 
     def _is_domain_in_scope(self, domain: str) -> bool:
