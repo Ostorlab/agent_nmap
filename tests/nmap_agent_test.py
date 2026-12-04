@@ -3006,6 +3006,13 @@ WEB_PORTS_BY_NUMBER_XML = (
     '<port protocol="tcp" portid="443"><state state="open"/>'
     '<service name="https" method="table" conf="3"/></port>'
 )
+ALL_WEB_PORTS_BY_NUMBER_XML = (
+    f"{WEB_PORTS_BY_NUMBER_XML}"
+    '<port protocol="tcp" portid="8080"><state state="open"/>'
+    '<service name="http-proxy" method="table" conf="3"/></port>'
+    '<port protocol="tcp" portid="8443"><state state="open"/>'
+    '<service name="https-alt" method="table" conf="3"/></port>'
+)
 SSH_PORT_XML = (
     '<port protocol="tcp" portid="22"><state state="open"/>'
     '<service name="ssh" product="OpenSSH" version="8.9"/>'
@@ -3086,32 +3093,83 @@ def testNmapAgent_whenWebPortServicesNotIdentified_scansWebPortsWithoutVersionDe
     [{"identify_web_port_services": False}],
     indirect=True,
 )
-def testNmapAgent_whenWebPortServicesNotIdentified_emitsWebPortsWithTheServiceOfTheirPortNumber(
+def testNmapAgent_whenWebPortServicesNotIdentified_emitsWebPortsAsHttpOrHttps(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
     tmp_path: pathlib.Path,
 ) -> None:
-    """The web ports are still emitted as open services, named after their port number, without a product."""
+    """The web ports are still emitted as open http or https services, without a product."""
     _process_domain_with_open_ports(
         nmap_agent_banner_script,
         mocker,
         tmp_path,
-        ["22", "80", "443"],
-        [WEB_PORTS_BY_NUMBER_XML, SSH_PORT_XML],
+        ["22", "80", "443", "8080", "8443"],
+        [ALL_WEB_PORTS_BY_NUMBER_XML, SSH_PORT_XML],
     )
 
     assert {
         (m.data["port"], m.data["service"])
         for m in agent_mock
         if m.selector == "v3.asset.ip.v4.port.service"
-    } == {(22, "ssh"), (80, "http"), (443, "https")}
+    } == {(22, "ssh"), (80, "http"), (443, "https"), (8080, "http"), (8443, "https")}
+    assert {
+        (m.data["port"], m.data["schema"])
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    } == {(22, "ssh"), (80, "http"), (443, "https"), (8080, "http"), (8443, "https")}
     assert {
         m.data["port"]
         for m in agent_mock
         if m.selector == "v3.fingerprint.domain_name.service.library"
     } == {22}
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [
+        {
+            "identify_web_port_services": False,
+            "reuse_service_scan_across_domains": True,
+        }
+    ],
+    indirect=True,
+)
+def testNmapAgent_whenWebPortServicesNotIdentifiedAndScanReused_emitsWebPortsAsHttpOrHttps(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """A second domain reusing the cached scan of the IP gets the web ports as http or https too."""
+    _process_domain_with_open_ports(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["22", "80", "443", "8080", "8443"],
+        [ALL_WEB_PORTS_BY_NUMBER_XML, SSH_PORT_XML],
+    )
+    agent_mock.clear()
+
+    nmap_agent_banner_script.process(
+        message.Message.from_data(
+            selector="v3.asset.domain_name", data={"name": "b.hosted.app"}
+        )
+    )
+
+    assert {
+        (m.data["name"], m.data["port"], m.data["schema"])
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    } == {
+        ("b.hosted.app", 22, "ssh"),
+        ("b.hosted.app", 80, "http"),
+        ("b.hosted.app", 443, "https"),
+        ("b.hosted.app", 8080, "http"),
+        ("b.hosted.app", 8443, "https"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -3138,6 +3196,29 @@ def testNmapAgent_whenOnlyWebPortsOpenAndServicesNotIdentified_runsOnlyThePortsO
     assert [(o.ports, o.version_detection) for o in scans_options] == [
         ("80,443", False)
     ]
+
+
+def testNmapAgent_whenWebPortServicesIdentifiedByDefault_keepsTheServiceNamesOfTheScan(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """By default the web ports are emitted with the service names nmap gives them."""
+    _process_domain_with_open_ports(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        ["8080", "8443"],
+        [ALL_WEB_PORTS_BY_NUMBER_XML],
+    )
+
+    assert {
+        (m.data["port"], m.data["schema"])
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    } == {(80, "http"), (443, "https"), (8080, "http-proxy"), (8443, "https-alt")}
 
 
 def testNmapAgent_whenWebPortServicesIdentifiedByDefault_runsOneServiceScanOnAllOpenPorts(

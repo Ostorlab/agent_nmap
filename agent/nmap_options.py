@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 # Ports of web servers, which send nothing before a request and whose server the web agents already read.
 WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
+# Service names of the web ports when nmap does not identify their service.
+WEB_PORT_SERVICE_NAMES = {"80": "http", "443": "https", "8080": "http", "8443": "https"}
 MAX_PORT = 65535
 
 

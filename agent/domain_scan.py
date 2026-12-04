@@ -60,7 +60,7 @@ def scan_domain(
         reuse_service_scan: Reuse the cached service scan of an IP for the other domains on that IP.
         reuse_tls_service_scan: With reuse_service_scan, also reuse the service scan of IPs with TLS ports.
         identify_web_port_services: Run version detection and scripts on the web ports; when False, they get a
-            ports-only scan.
+            ports-only scan and are named http or https.
 
     Returns:
         The XML and normal scan results of all its IPs, or None when the domain can not be
@@ -154,6 +154,8 @@ def _scan_domain_on_ip(
     finally:
         remove_hosts_entry(ip=ip, domain_name=domain_name)
     result = results[0] if len(results) == 1 else merge_results(results=results)
+    if identify_web_port_services is False:
+        _name_web_port_services(scan_results=result[0])
     if is_cacheable is True and _is_result_reusable(
         scan_results=result[0], reuse_tls_service_scan=reuse_tls_service_scan
     ):
@@ -171,7 +173,7 @@ def _get_service_scans_options(
     """The options of the scans covering the open ports of an IP.
 
     One service scan of all the open ports, or, when the services of the web ports are not identified, a ports-only
-    scan of the web ports, which nmap names after their port number, and a service scan of the other ports.
+    scan of the web ports and a service scan of the other ports.
     """
     if identify_web_port_services is True:
         return [
@@ -196,6 +198,19 @@ def _get_service_scans_options(
             )
         )
     return scans_options
+
+
+def _name_web_port_services(scan_results: dict[str, Any]) -> None:
+    """Name the services of the web ports http or https, instead of the name nmap gives their port number."""
+    for host in _hosts(scan_results=scan_results):
+        for port in _as_list((host.get("ports") or {}).get("port")):
+            service_name = nmap_options.WEB_PORT_SERVICE_NAMES.get(port.get("@portid"))
+            if service_name is None:
+                continue
+            service = port.get("service")
+            if isinstance(service, dict) is False:
+                service = {}
+            port["service"] = {**service, "@name": service_name}
 
 
 def _are_options_domain_independent(options: nmap_options.NmapOptions) -> bool:

@@ -43,7 +43,7 @@ Supported agent flags:
 * `script_default` (`-sC`): Script scan, equivalent to --script=default.
 * `scripts` (`--script`): List of scripts to run using Nmap.
 * `os` (`--os`): Enable OS detection
-* `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of a domain's IPs; when false, the web ports are scanned for open/closed state only (no version detection, no scripts) and every other open port keeps the full service scan. Default: true.
+* `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of a domain's IPs; when false, the web ports are scanned for open/closed state only (no version detection, no scripts) and reported as http (80, 8080) or https (443, 8443), and every other open port keeps the full service scan. Default: true.
 * `skip_banner_on_web_ports` (`--script-args banner.ports`): Run the banner script on every port but the web ports (80, 443, 8080, 8443). Default: false.
 * `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability; when false, the vulnerability is not reported, but the open ports are still emitted as services and fingerprints. Default: true.
 
