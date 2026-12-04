@@ -144,9 +144,12 @@ args:
     type: "boolean"
     description: "When reuse_service_scan_across_domains is true, also reuse the service scan of an IP with TLS ports for the other domains on that IP. Nmap probes TLS ports with the domain as SNI, so a server picking its backend by SNI may answer differently for another domain."
     value: false
+  - name: "os"
+    type: "boolean"
+    description: "Guess the operating system of the target (-O). When not set, IP assets are scanned with OS detection and domain names without."
   - name: "identify_web_port_services"
     type: "boolean"
-    description: "Run version detection and scripts on the web ports (80, 443, 8080, 8443) of the IPs of a domain. When false, these ports get a ports-only scan and are reported as http (80, 8080) or https (443, 8443), without product, version or banner; the other ports keep the full scan."
+    description: "Run version detection and scripts on the web ports (80, 443, 8080, 8443) of the IPs of a domain and of a single IP asset. When false, these ports get a ports-only scan and are reported as http (80, 8080) or https (443, 8443), without product, version or banner; the other ports keep the full scan. A single IP asset is then scanned in two steps: a ports-only scan with OS detection, then a service scan of its other open ports."
     value: true
   - name: "skip_banner_on_web_ports"
     type: "boolean"
