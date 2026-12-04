@@ -438,6 +438,21 @@ def testNmapOptions_whenBannerPortsSet_limitsTheBannerScriptToThesePorts() -> No
     ]
 
 
+def testNmapOptions_whenBannerRunsThroughACategory_addsBannerPorts() -> None:
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        scripts=["discovery"],
+        os_detection=False,
+        banner_ports="1-79",
+    )
+
+    command_options = options.command_options
+
+    args_index = command_options.index("--script-args")
+    assert command_options[args_index + 1] == "banner.ports=1-79"
+
+
 def testNmapOptions_whenBannerScriptDoesNotRun_doesNotAddBannerPorts() -> None:
     options = nmap_options.NmapOptions(
         dns_resolution=False,

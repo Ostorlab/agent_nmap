@@ -148,7 +148,7 @@ class NmapOptions:
             return []
 
     def _set_banner_ports(self) -> list[str]:
-        if self.banner_ports is None or "banner" not in (self.scripts or []):
+        if self.banner_ports is None:
             return []
         return ["--script-args", f"banner.ports={self.banner_ports}"]
 
