@@ -288,6 +288,135 @@ def testAgentLifecycle_whenScanRunsWithoutErrors_emitsBackVulnerabilityMsg(
     assert agent_mock[1].data["short_description"] == "List of open network ports."
 
 
+def testAgentEmitNetworkScanFinding_whenSomePortsAreFiltered_onlyReportsOpenPorts(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    """The Network Port Scan finding must only report the ports nmap reports as open.
+
+    Filtered and closed ports are not open attack surface, so they must not be listed as
+    open ports nor be part of the finding's port metadata.
+    """
+    del agent_persist_mock
+    scan_result = {
+        "nmaprun": {
+            "host": {
+                "address": {"@addr": "127.0.0.1", "@addrtype": "ipv4"},
+                "ports": {
+                    "port": [
+                        {
+                            "@portid": "80",
+                            "@protocol": "tcp",
+                            "state": {"@state": "open"},
+                            "service": {
+                                "@name": "http",
+                                "@product": "Apache httpd",
+                                "@version": "2.4.62",
+                            },
+                        },
+                        {
+                            "@portid": "443",
+                            "@protocol": "tcp",
+                            "state": {"@state": "filtered"},
+                            "service": {
+                                "@name": "https",
+                                "@product": "nginx",
+                                "@version": "1.24",
+                            },
+                        },
+                        {
+                            "@portid": "22",
+                            "@protocol": "tcp",
+                            "state": {"@state": "closed"},
+                            "service": {
+                                "@name": "ssh",
+                                "@product": "OpenSSH",
+                                "@version": "9.0",
+                            },
+                        },
+                    ]
+                },
+            }
+        }
+    }
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(scan_result, "Nmap done."),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    vulnerability_msgs = [
+        m for m in agent_mock if m.selector == "v3.report.vulnerability"
+    ]
+    assert len(vulnerability_msgs) == 1
+    vulne_location = vulnerability_msgs[0].data["vulnerability_location"]
+    assert [meta["value"] for meta in vulne_location["metadata"]] == ["80"]
+
+    services = [m for m in agent_mock if m.selector == "v3.asset.ip.v4.port.service"]
+    assert [m.data["port"] for m in services] == [80]
+    fingerprints = [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
+    ]
+    assert fingerprints
+    assert {m.data["port"] for m in fingerprints} == {80}
+
+
+def testAgentEmitNetworkScanFinding_whenAllPortsAreFiltered_emitsNoFinding(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    """A host with no open ports must not produce a Network Port Scan finding.
+
+    The open-port attack-surface claim only holds when nmap reports at least one open port.
+    """
+    del agent_persist_mock
+    scan_result = {
+        "nmaprun": {
+            "host": {
+                "address": {"@addr": "127.0.0.1", "@addrtype": "ipv4"},
+                "ports": {
+                    "port": [
+                        {
+                            "@portid": "80",
+                            "@protocol": "tcp",
+                            "state": {"@state": "filtered"},
+                            "service": {"@name": "http"},
+                        },
+                        {
+                            "@portid": "443",
+                            "@protocol": "tcp",
+                            "state": {"@state": "filtered"},
+                            "service": {"@name": "https"},
+                        },
+                    ]
+                },
+            }
+        }
+    }
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(scan_result, "Nmap done."),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    assert [
+        m.selector for m in agent_mock if m.selector == "v3.report.vulnerability"
+    ] == []
+
+    assert [m for m in agent_mock if m.selector == "v3.asset.ip.v4.port.service"] == []
+    assert [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
+    ] == []
+
+
 def testAgentLifecycle_whenLinkAssetAndScanRunsWithoutErrors_emitsBackMessagesAndVulnerability(
     nmap_test_agent: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
@@ -1380,7 +1509,9 @@ def testAgentNmap_withOSFingerprintCrash1_noException(
 
     nmap_test_agent.process(ipv4_msg2)
 
-    assert len(agent_mock) > 0
+    # The host reports no open ports (only extraports filtered), so no finding is emitted
+    # and the agent completes without crashing.
+    assert len(agent_mock) == 0
 
 
 def testAgentNmap_withOSFingerprintCrash2_noException(
@@ -1570,9 +1701,10 @@ def testAgentNmapOptions_whenNmaprunHostIsList_noCrash(
         "state": "open",
         "service": "http",
     } in [msg.data for msg in agent_mock]
-    # 2 domain services, 2 port services, 2 network scan findings, 2 ip service library
-    # fingerprints and 2 domain service library fingerprints: each service is emitted once.
-    assert len(agent_mock) == 10
+    # The second host (15.108.1336.631) reports no open ports, so it emits no network
+    # scan finding. 2 domain services, 2 port services, 1 network scan finding, 2 ip service
+    # library fingerprints and 2 domain service library fingerprints: each service is emitted once.
+    assert len(agent_mock) == 9
 
 
 def testAgentNmap_whenApiSchemaMessage_shouldScanDomain(
