@@ -65,6 +65,15 @@ def _as_list(value: Any) -> list[Any]:
     return []
 
 
+def _open_ports(host: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ports of a host that nmap reports as open."""
+    return [
+        port
+        for port in _as_list((host.get("ports") or {}).get("port"))
+        if (port.get("state") or {}).get("@state") == "open"
+    ]
+
+
 def _get_version_detection_intensity(value: Any) -> int | None:
     """The nmap version intensity from the agent argument, None for nmap's default."""
     if value is None:
@@ -407,14 +416,16 @@ class NmapAgent(
             ] = {}
             for host in hosts:
                 domains = host.get("hostnames", {})
-                ports = host.get("ports", {}).get("port", "")
+                open_ports = _open_ports(host)
                 address = host.get("address", {})
+                if len(open_ports) == 0:
+                    continue
                 if domains is not None and len(domains.values()) > 0:
                     for hostname in _as_list(domains.get("hostname", {})):
                         entries = hostname_ports.setdefault(
                             (hostname.get("@name", ""), hostname.get("@type", "")), {}
                         )
-                        for port in _as_list(ports):
+                        for port in open_ports:
                             entries.setdefault(
                                 (port.get("@protocol", ""), port.get("@portid", "")),
                                 port,
@@ -425,7 +436,7 @@ class NmapAgent(
                         technical_detail=technical_detail,
                         risk_rating=vuln_mixin.RiskRating.INFO,
                         vulnerability_location=vuln_mixin.VulnerabilityLocation(
-                            metadata=self._prepare_metadata(ports),
+                            metadata=self._prepare_metadata(open_ports),
                             asset=ipv4_asset.IPv4(host=address.get("@addr", "")),
                         ),
                     )
@@ -435,7 +446,7 @@ class NmapAgent(
                         technical_detail=technical_detail,
                         risk_rating=vuln_mixin.RiskRating.INFO,
                         vulnerability_location=vuln_mixin.VulnerabilityLocation(
-                            metadata=self._prepare_metadata(ports),
+                            metadata=self._prepare_metadata(open_ports),
                             asset=ipv6_asset.IPv6(host=address.get("@addr", "")),
                         ),
                     )
