@@ -54,6 +54,8 @@ def get_host_services(host: dict[str, Any]) -> Iterator[dict[str, Any]]:
     if isinstance(ports, dict):
         ports = [ports]
     for port in ports:
+        if (port.get("state") or {}).get("@state") != "open":
+            continue
         # A fresh dict per port so yielded items do not alias each other.
         data: dict[str, Any] = {"host": address, "version": version}
         data["port"] = int(port.get("@portid"))

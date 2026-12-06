@@ -311,19 +311,31 @@ def testAgentEmitNetworkScanFinding_whenSomePortsAreFiltered_onlyReportsOpenPort
                             "@portid": "80",
                             "@protocol": "tcp",
                             "state": {"@state": "open"},
-                            "service": {"@name": "http"},
+                            "service": {
+                                "@name": "http",
+                                "@product": "Apache httpd",
+                                "@version": "2.4.62",
+                            },
                         },
                         {
                             "@portid": "443",
                             "@protocol": "tcp",
                             "state": {"@state": "filtered"},
-                            "service": {"@name": "https"},
+                            "service": {
+                                "@name": "https",
+                                "@product": "nginx",
+                                "@version": "1.24",
+                            },
                         },
                         {
                             "@portid": "22",
                             "@protocol": "tcp",
                             "state": {"@state": "closed"},
-                            "service": {"@name": "ssh"},
+                            "service": {
+                                "@name": "ssh",
+                                "@product": "OpenSSH",
+                                "@version": "9.0",
+                            },
                         },
                     ]
                 },
@@ -343,6 +355,14 @@ def testAgentEmitNetworkScanFinding_whenSomePortsAreFiltered_onlyReportsOpenPort
     assert len(vulnerability_msgs) == 1
     vulne_location = vulnerability_msgs[0].data["vulnerability_location"]
     assert [meta["value"] for meta in vulne_location["metadata"]] == ["80"]
+
+    services = [m for m in agent_mock if m.selector == "v3.asset.ip.v4.port.service"]
+    assert [m.data["port"] for m in services] == [80]
+    fingerprints = [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
+    ]
+    assert fingerprints
+    assert {m.data["port"] for m in fingerprints} == {80}
 
 
 def testAgentEmitNetworkScanFinding_whenAllPortsAreFiltered_emitsNoFinding(
@@ -389,6 +409,11 @@ def testAgentEmitNetworkScanFinding_whenAllPortsAreFiltered_emitsNoFinding(
 
     assert [
         m.selector for m in agent_mock if m.selector == "v3.report.vulnerability"
+    ] == []
+
+    assert [m for m in agent_mock if m.selector == "v3.asset.ip.v4.port.service"] == []
+    assert [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
     ] == []
 
 
