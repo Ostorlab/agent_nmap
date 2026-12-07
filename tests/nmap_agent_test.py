@@ -3496,14 +3496,19 @@ SSH_PORT_BY_NUMBER_XML = (
 )
 
 
-def _ip_scan_output(ports_xml: str, os_xml: str = "") -> tuple[dict[str, Any], str]:
-    """Nmap XML and normal output of a scan of the IP of the IPv4 message."""
+def _ip_scan_output(
+    ports_xml: str,
+    os_xml: str = "",
+    ip: str = SCANNED_IP,
+    addrtype: str = "ipv4",
+) -> tuple[dict[str, Any], str]:
+    """Nmap XML and normal output of a scan of one IP, by default the IP of the IPv4 message."""
     xml = (
-        f'<nmaprun scanner="nmap" args="nmap -n {SCANNED_IP}/32" version="7.94">'
-        f'<host><status state="up"/><address addr="{SCANNED_IP}" addrtype="ipv4"/>'
+        f'<nmaprun scanner="nmap" args="nmap -n {ip}" version="7.94">'
+        f'<host><status state="up"/><address addr="{ip}" addrtype="{addrtype}"/>'
         f"<ports>{ports_xml}</ports>{os_xml}</host></nmaprun>"
     )
-    return xmltodict.parse(xml), f"Nmap scan report for {SCANNED_IP}\n"
+    return xmltodict.parse(xml), f"Nmap scan report for {ip}\n"
 
 
 def _process_ip(
@@ -3746,3 +3751,80 @@ def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
         "unparsable service scan" not in m.data["technical_detail"]
         for m in vulnerabilities
     )
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"identify_web_port_services": False, "os": False}],
+    indirect=True,
+)
+def testNmapAgent_whenOsFalseAndWebPortServicesNotIdentified_scansIpInTwoStepsWithoutOsDetection(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    ipv4_msg: message.Message,
+) -> None:
+    """With os false, neither step of the two-step IP scan runs OS detection."""
+    scans_options = _process_ip(
+        nmap_agent_banner_script,
+        mocker,
+        ipv4_msg,
+        [
+            _ip_scan_output(SSH_PORT_BY_NUMBER_XML + WEB_PORTS_BY_NUMBER_XML),
+            _ip_scan_output(SSH_PORT_XML),
+        ],
+    )
+
+    assert [o.version_detection for o in scans_options] == [False, True]
+    assert [o.os_detection for o in scans_options] == [False, False]
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"identify_web_port_services": False}],
+    indirect=True,
+)
+def testNmapAgent_whenWebPortServicesNotIdentifiedOnSingleIpv6_scansItInTwoStepsAsIpv6(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    ipv6_msg_without_mask: message.Message,
+) -> None:
+    """A single IPv6 address is scanned in two steps with its /128 mask and the -6 flag."""
+    ip = "2001:470:1:18:1000::46"
+    scan_hosts_mock = mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        side_effect=[
+            _ip_scan_output(
+                SSH_PORT_BY_NUMBER_XML + WEB_PORTS_BY_NUMBER_XML,
+                ip=ip,
+                addrtype="ipv6",
+            ),
+            _ip_scan_output(SSH_PORT_XML, ip=ip, addrtype="ipv6"),
+        ],
+    )
+    wrapper_init_spy = mocker.spy(nmap_wrapper.NmapWrapper, "__init__")
+
+    nmap_agent_banner_script.process(ipv6_msg_without_mask)
+
+    assert [c.kwargs for c in scan_hosts_mock.call_args_list] == [
+        {"hosts": ip, "mask": 128},
+        {"hosts": ip, "mask": 128},
+    ]
+    scans_options = [
+        c.kwargs["options"] if "options" in c.kwargs else c.args[1]
+        for c in wrapper_init_spy.call_args_list
+    ]
+    assert [o.version_detection for o in scans_options] == [False, True]
+    for scan_options in scans_options:
+        command = nmap_wrapper.NmapWrapper(options=scan_options).construct_command_host(
+            ip, 128
+        )
+        assert command[-2:] == ["-6", f"{ip}/128"]
+    assert {
+        (m.data["port"], m.data["service"])
+        for m in agent_mock
+        if m.selector == "v3.asset.ip.v6.port.service"
+    } >= {(22, "ssh"), (80, "http"), (443, "https")}
