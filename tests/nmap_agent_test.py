@@ -3510,7 +3510,7 @@ def _process_ip(
     agent: nmap_agent.NmapAgent,
     mocker: plugin.MockerFixture,
     ipv4_msg: message.Message,
-    scans_output: list[tuple[dict[str, Any], str]],
+    scans_output: list[tuple[dict[str, Any], str] | Exception],
 ) -> list[nmap_options.NmapOptions]:
     """Process the IPv4 message; the scans answer with the outputs in turn. Returns the options of the scans."""
     mocker.patch("agent.nmap_wrapper.NmapWrapper.scan_hosts", side_effect=scans_output)
@@ -3696,3 +3696,40 @@ def testNmapAgent_whenScanningDomain_followsTheOsArgumentAndDefaultsToNoOsDetect
     )
 
     assert [o.os_detection for o in scans_options] == [os_detection]
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"identify_web_port_services": False}],
+    indirect=True,
+)
+def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    ipv4_msg: message.Message,
+) -> None:
+    """A failed service scan keeps the open ports, web port names and OS of the ports-only scan."""
+    _process_ip(
+        nmap_agent_banner_script,
+        mocker,
+        ipv4_msg,
+        [
+            _ip_scan_output(
+                SSH_PORT_BY_NUMBER_XML + ALL_WEB_PORTS_BY_NUMBER_XML, LINUX_OS_XML
+            ),
+            subprocess.CalledProcessError(returncode=1, cmd="nmap"),
+        ],
+    )
+
+    assert {
+        (m.data["port"], m.data["service"])
+        for m in agent_mock
+        if m.selector == "v3.asset.ip.v4.port.service"
+    } == {(22, "ssh"), (80, "http"), (443, "https"), (8080, "http"), (8443, "https")}
+    assert ("Linux", "5.X") in {
+        (m.data.get("library_name"), m.data.get("library_version"))
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.ip.v4.service.library"
+    }

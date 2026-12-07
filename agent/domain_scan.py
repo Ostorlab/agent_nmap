@@ -123,7 +123,7 @@ def scan_ip(
 
     Returns:
         The XML and normal results of the ports-only scan, with the entries of the service scan in place of
-        the ports it covered.
+        the ports it covered; only the ports-only scan when the service scan fails.
     """
     discovery_options = dataclasses.replace(
         nmap_options.get_port_discovery_options(options=options),
@@ -145,17 +145,33 @@ def scan_ip(
         logger.info(
             "scanning the services of %s on ports %s", ip, ",".join(other_ports)
         )
-        service_results, service_normal_results = nmap_wrapper.NmapWrapper(
-            options=service_options
-        ).scan_hosts(hosts=ip, mask=mask)
-        _replace_ports(scan_results=scan_results, service_results=service_results)
-        normal_results = "\n".join(
-            normal
-            for normal in (normal_results, service_normal_results)
-            if normal != ""
-        )
+        service_result = _scan_ip_services(ip=ip, mask=mask, options=service_options)
+        if service_result is not None:
+            service_results, service_normal_results = service_result
+            _replace_ports(scan_results=scan_results, service_results=service_results)
+            normal_results = "\n".join(
+                normal
+                for normal in (normal_results, service_normal_results)
+                if normal != ""
+            )
     _name_web_port_services(scan_results=scan_results)
     return scan_results, normal_results
+
+
+def _scan_ip_services(
+    ip: str, mask: int, options: nmap_options.NmapOptions
+) -> tuple[dict[str, Any], str] | None:
+    """Run the service scan of an IP, None when it fails."""
+    try:
+        return nmap_wrapper.NmapWrapper(options=options).scan_hosts(hosts=ip, mask=mask)
+    except (
+        subprocess.CalledProcessError,
+        nmap_wrapper.OutputParsingError,
+    ) as e:
+        logger.warning(
+            "could not scan the services of %s, keeping its ports-only scan: %s", ip, e
+        )
+        return None
 
 
 def _replace_ports(
