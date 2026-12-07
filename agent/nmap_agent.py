@@ -141,6 +141,9 @@ class NmapAgent(
         self._report_network_scan_findings: bool = self.args.get(
             "report_network_scan_findings", True
         )
+        self._report_banners_as_libraries: bool = self.args.get(
+            "report_banners_as_libraries", True
+        )
         self._banner_ports: str | None = (
             nmap_options.get_ports_except_web_ports()
             if self.args.get("skip_banner_on_web_ports", False) is True
@@ -516,7 +519,9 @@ class NmapAgent(
             for (
                 fingerprint
             ) in result_parser.get_domain_name_service_library_fingerprints(
-                scan_results, domain_name
+                scan_results,
+                domain_name,
+                report_banners_as_libraries=self._report_banners_as_libraries,
             ):
                 self.emit(
                     selector="v3.fingerprint.domain_name.service.library",
@@ -524,7 +529,10 @@ class NmapAgent(
                 )
 
     def _emit_service_library_fingerprints(self, scan_results: dict[str, Any]) -> None:
-        for data in result_parser.get_service_libraries(scan_results):
+        for data in result_parser.get_service_libraries(
+            scan_results,
+            report_banners_as_libraries=self._report_banners_as_libraries,
+        ):
             version = data.get("addr_version")
             address = data.get("host")
             if version == "ipv4":

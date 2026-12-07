@@ -159,6 +159,10 @@ args:
     type: "boolean"
     description: "Report the open ports of each scanned host and domain as a Network Port Scan vulnerability. When false, only the services and fingerprints are emitted."
     value: true
+  - name: "report_banners_as_libraries"
+    type: "boolean"
+    description: "For each port with a banner script output, emit the banner as an additional service library fingerprint, alongside the product library fingerprint. When false, the banner is sent only in the port service message."
+    value: true
   - name: "vpn_config"
     type: "string"
     description: "Vpn configuration."
