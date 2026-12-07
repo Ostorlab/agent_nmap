@@ -3710,7 +3710,14 @@ def testNmapAgent_whenScanningDomain_followsTheOsArgumentAndDefaultsToNoOsDetect
             {"identify_web_port_services": False},
             subprocess.CalledProcessError(returncode=1, cmd="nmap"),
         ),
-        ({"identify_web_port_services": False}, ({}, "unparsable service scan\n")),
+        ({"identify_web_port_services": False}, ({}, "failed service scan\n")),
+        (
+            {"identify_web_port_services": False},
+            (
+                xmltodict.parse('<nmaprun scanner="nmap"><runstats/></nmaprun>'),
+                "failed service scan\n",
+            ),
+        ),
     ],
     indirect=["nmap_agent_banner_script"],
 )
@@ -3722,7 +3729,7 @@ def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
     mocker: plugin.MockerFixture,
     ipv4_msg: message.Message,
 ) -> None:
-    """A failed or unparsable service scan keeps the open ports, web port names and OS of the ports-only scan."""
+    """A failed, unparsable or host-less service scan keeps the ports-only scan, its web port names and OS."""
     _process_ip(
         nmap_agent_banner_script,
         mocker,
@@ -3748,8 +3755,7 @@ def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
     vulnerabilities = [m for m in agent_mock if m.selector == "v3.report.vulnerability"]
     assert len(vulnerabilities) > 0
     assert all(
-        "unparsable service scan" not in m.data["technical_detail"]
-        for m in vulnerabilities
+        "failed service scan" not in m.data["technical_detail"] for m in vulnerabilities
     )
 
 

@@ -42,11 +42,11 @@ Supported agent flags:
 * `timing_template` (`-Tx`): Template of timing settings (T0, T1, ... T5)..
 * `script_default` (`-sC`): Script scan, equivalent to --script=default.
 * `scripts` (`--script`): List of scripts to run using Nmap.
-* `os` (`-O`): Guess the operating system of the target. When unset, OS detection runs for IP assets and is skipped for domain names. Set `os: false` to disable OS detection on IP assets, or `os: true` to enable it on domain names, where it runs with the service scan of their open ports (with `identify_web_port_services` false, a domain with only web ports open gets no OS detection).
+* `os` (`-O`): Guess the operating system of the target. When unset, OS detection runs for IP assets and is skipped for domain names. Set `os: false` to disable it on IP assets, or `os: true` to enable it on domain names. On a domain, OS detection runs with the service scan of its open ports, so with `identify_web_port_services: false` a domain whose only open ports are web ports gets none.
 * `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of domain IPs and IP assets. Default: true.
-  * When false, the web ports are scanned for open/closed state only (no version detection, no scripts) and reported as http (80, 8080) or https (443, 8443); every other open port keeps the full service scan.
+  * When false, the web ports of domain IPs and single-address IP assets are scanned for open/closed state only (no version detection, no scripts) and reported as http (80, 8080) or https (443, 8443); every other open port keeps the full service scan.
   * A single-address IP asset is then scanned in two steps: a ports-only scan with OS detection (unless `os` is false), followed, only when it has any, by a service scan of its open ports other than the web ports.
-  * IP ranges are not affected and keep the single scan.
+  * IP ranges keep the single scan, including version detection and scripts on their web ports.
 * `skip_banner_on_web_ports` (`--script-args banner.ports`): Run the banner script on every port but the web ports (80, 443, 8080, 8443). Default: false.
 * `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability; when false, the vulnerability is not reported, but the open ports are still emitted as services and fingerprints. Default: true.
 

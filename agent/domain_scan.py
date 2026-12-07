@@ -161,7 +161,7 @@ def scan_ip(
 def _scan_ip_services(
     ip: str, mask: int, options: nmap_options.NmapOptions
 ) -> tuple[dict[str, Any], str] | None:
-    """Run the service scan of an IP, None when it fails or its output cannot be parsed."""
+    """Run the service scan of an IP, None when it fails, cannot be parsed or reports no host."""
     try:
         service_result = nmap_wrapper.NmapWrapper(options=options).scan_hosts(
             hosts=ip, mask=mask
@@ -174,6 +174,11 @@ def _scan_ip_services(
     if service_result[0].get("nmaprun") is None:
         logger.warning(
             "could not parse the service scan of %s, keeping its ports-only scan", ip
+        )
+        return None
+    if len(_hosts(scan_results=service_result[0])) == 0:
+        logger.warning(
+            "the service scan of %s reported no host, keeping its ports-only scan", ip
         )
         return None
     return service_result
