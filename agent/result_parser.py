@@ -184,6 +184,7 @@ def get_os_fingerprints(scan_results: dict[str, Any]) -> list[OSFingerprint]:
 
 def get_service_libraries(
     scan_results: dict[str, Any],
+    report_banners_as_libraries: bool = True,
 ) -> list[ServiceLibraryFingerprint]:
     libraries = []
     if (
@@ -225,7 +226,11 @@ def get_service_libraries(
                         "addr_version": version,
                     }
                     libraries.append(fingerprint)
-                if data_banner is not None and data_banner != "":
+                if (
+                    report_banners_as_libraries is True
+                    and data_banner is not None
+                    and data_banner != ""
+                ):
                     fingerprint = {
                         "host": data.get("host"),
                         "mask": data.get("mask") or default_mask,
@@ -244,7 +249,9 @@ def get_service_libraries(
 
 
 def get_domain_name_service_library_fingerprints(
-    scan_results: dict[str, Any], domain_name: str
+    scan_results: dict[str, Any],
+    domain_name: str,
+    report_banners_as_libraries: bool = True,
 ) -> list[DomainNameServiceLibraryFingerprint]:
     fingerprints = []
     if (
@@ -273,7 +280,11 @@ def get_domain_name_service_library_fingerprints(
                 }
                 if fp not in fingerprints:
                     fingerprints.append(fp)
-            if data_banner is not None and data_banner != "":
+            if (
+                report_banners_as_libraries is True
+                and data_banner is not None
+                and data_banner != ""
+            ):
                 fp = {
                     "name": domain_name,
                     "port": int(data.get("port") or 0),

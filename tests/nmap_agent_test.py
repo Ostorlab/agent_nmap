@@ -3834,3 +3834,110 @@ def testNmapAgent_whenWebPortServicesNotIdentifiedOnSingleIpv6_scansItInTwoSteps
         for m in agent_mock
         if m.selector == "v3.asset.ip.v6.port.service"
     } >= {(22, "ssh"), (80, "http"), (443, "https")}
+
+
+def _library_names(messages: list[message.Message], selector: str) -> set[str]:
+    """Library names of the messages with the selector."""
+    return {m.data["library_name"] for m in messages if m.selector == selector}
+
+
+def _port_banners(messages: list[message.Message]) -> set[str | None]:
+    """Banners of the IPv4 port service messages."""
+    return {
+        m.data.get("banner")
+        for m in messages
+        if m.selector == "v3.asset.ip.v4.port.service"
+    }
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"report_banners_as_libraries": False}],
+    indirect=True,
+)
+def testNmapAgent_whenBannersNotReportedAsLibrariesOnIp_emitsOnlyProductLibraries(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    ipv4_msg: message.Message,
+) -> None:
+    """An IP library fingerprint is emitted for the product only; the banner stays in the port service."""
+    _process_ip(
+        nmap_agent_banner_script, mocker, ipv4_msg, [_ip_scan_output(SSH_PORT_XML)]
+    )
+
+    assert _library_names(agent_mock, "v3.fingerprint.ip.v4.service.library") == {
+        "OpenSSH"
+    }
+    assert _port_banners(agent_mock) == {"SSH-2.0-OpenSSH_8.9"}
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"report_banners_as_libraries": False}],
+    indirect=True,
+)
+def testNmapAgent_whenBannersNotReportedAsLibrariesOnDomain_emitsOnlyProductLibraries(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """IP and domain library fingerprints are emitted for the products only; the banner stays in the port service."""
+    _process_domain_with_open_ports(
+        nmap_agent_banner_script, mocker, tmp_path, ["22", "80"], [PLAIN_PORTS_XML]
+    )
+
+    assert _library_names(agent_mock, "v3.fingerprint.ip.v4.service.library") == {
+        "OpenSSH",
+        "Pepyaka",
+    }
+    assert _library_names(agent_mock, "v3.fingerprint.domain_name.service.library") == {
+        "OpenSSH",
+        "Pepyaka",
+    }
+    assert "SSH-2.0-OpenSSH_8.9" in _port_banners(agent_mock)
+
+
+def testNmapAgent_whenBannersReportedAsLibrariesByDefault_emitsBannerLibraries(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """IP and domain library fingerprints are emitted for the products and the banner."""
+    _process_domain_with_open_ports(
+        nmap_agent_banner_script, mocker, tmp_path, ["22", "80"], [PLAIN_PORTS_XML]
+    )
+
+    assert _library_names(agent_mock, "v3.fingerprint.ip.v4.service.library") == {
+        "OpenSSH",
+        "Pepyaka",
+        "SSH-2.0-OpenSSH_8.9",
+    }
+    assert _library_names(agent_mock, "v3.fingerprint.domain_name.service.library") == {
+        "OpenSSH",
+        "Pepyaka",
+        "SSH-2.0-OpenSSH_8.9",
+    }
+    assert "SSH-2.0-OpenSSH_8.9" in _port_banners(agent_mock)
+
+
+def testGetServiceLibraries_whenBannersNotReportedAsLibraries_returnsOnlyProducts() -> (
+    None
+):
+    """The parser drops the banner entries of the IP and domain library fingerprints."""
+    scan_results, _ = _ip_scan_output(SSH_PORT_XML)
+
+    ip_libraries = result_parser.get_service_libraries(
+        scan_results, report_banners_as_libraries=False
+    )
+    domain_libraries = result_parser.get_domain_name_service_library_fingerprints(
+        scan_results, "a.hosted.app", report_banners_as_libraries=False
+    )
+
+    assert [library["library_name"] for library in ip_libraries] == ["OpenSSH"]
+    assert [library["library_name"] for library in domain_libraries] == ["OpenSSH"]
