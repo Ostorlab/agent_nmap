@@ -49,7 +49,7 @@ Supported agent flags:
   * IP ranges keep the single scan, including version detection and scripts on their web ports.
 * `skip_banner_on_web_ports` (`--script-args banner.ports`): Run the banner script on every port but the web ports (80, 443, 8080, 8443). Default: false.
 * `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability; when false, the vulnerability is not reported, but the open ports are still emitted as services and fingerprints. Default: true.
-* `report_banners_as_libraries`: Emit the banner of each port as an additional service library fingerprint, alongside the product library fingerprint; when false, the banner is sent only in the port service message. Default: true.
+* `report_banners_as_libraries`: For each port with a banner script output, emit the banner as an additional service library fingerprint, alongside the product library fingerprint; when false, the banner is sent only in the port service message. Default: true.
 
 
  ### Install directly from OXO agent store

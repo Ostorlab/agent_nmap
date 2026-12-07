@@ -161,7 +161,7 @@ args:
     value: true
   - name: "report_banners_as_libraries"
     type: "boolean"
-    description: "Emit the banner of each port as an additional service library fingerprint, alongside the product library fingerprint. When false, the banner is sent only in the port service message."
+    description: "For each port with a banner script output, emit the banner as an additional service library fingerprint, alongside the product library fingerprint. When false, the banner is sent only in the port service message."
     value: true
   - name: "vpn_config"
     type: "string"
