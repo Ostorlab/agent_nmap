@@ -45,7 +45,7 @@ Supported agent flags:
 * `os` (`-O`): Guess the operating system of the target. When unset, OS detection runs for IP assets and is skipped for domain names. Set `os: false` to disable OS detection on IP assets, or `os: true` to enable it on domain names.
 * `identify_web_port_services`: Run version detection and scripts on the web ports (80, 443, 8080, 8443) of a domain's IPs and of IP assets. Default: true.
   * When false, the web ports are scanned for open/closed state only (no version detection, no scripts) and reported as http (80, 8080) or https (443, 8443); every other open port keeps the full service scan.
-  * A single-address IP asset is then scanned in two steps: a ports-only scan, with OS detection unless `os` is false, then a service scan of its other open ports.
+  * A single-address IP asset is then scanned in two steps: a ports-only scan with OS detection (unless `os` is false), followed, only when it has any, by a service scan of its open ports other than the web ports.
   * IP ranges are not affected and keep the single scan.
 * `skip_banner_on_web_ports` (`--script-args banner.ports`): Run the banner script on every port but the web ports (80, 443, 8080, 8443). Default: false.
 * `report_network_scan_findings`: Report the open ports as a Network Port Scan vulnerability; when false, the vulnerability is not reported, but the open ports are still emitted as services and fingerprints. Default: true.

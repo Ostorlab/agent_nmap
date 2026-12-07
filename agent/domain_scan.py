@@ -161,17 +161,22 @@ def scan_ip(
 def _scan_ip_services(
     ip: str, mask: int, options: nmap_options.NmapOptions
 ) -> tuple[dict[str, Any], str] | None:
-    """Run the service scan of an IP, None when it fails."""
+    """Run the service scan of an IP, None when it fails or its output cannot be parsed."""
     try:
-        return nmap_wrapper.NmapWrapper(options=options).scan_hosts(hosts=ip, mask=mask)
-    except (
-        subprocess.CalledProcessError,
-        nmap_wrapper.OutputParsingError,
-    ) as e:
+        service_result = nmap_wrapper.NmapWrapper(options=options).scan_hosts(
+            hosts=ip, mask=mask
+        )
+    except subprocess.CalledProcessError as e:
         logger.warning(
             "could not scan the services of %s, keeping its ports-only scan: %s", ip, e
         )
         return None
+    if service_result[0].get("nmaprun") is None:
+        logger.warning(
+            "could not parse the service scan of %s, keeping its ports-only scan", ip
+        )
+        return None
+    return service_result
 
 
 def _replace_ports(

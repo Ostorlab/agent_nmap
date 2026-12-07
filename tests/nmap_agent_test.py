@@ -3699,18 +3699,25 @@ def testNmapAgent_whenScanningDomain_followsTheOsArgumentAndDefaultsToNoOsDetect
 
 
 @pytest.mark.parametrize(
-    "nmap_agent_banner_script",
-    [{"identify_web_port_services": False}],
-    indirect=True,
+    "nmap_agent_banner_script, service_scan_output",
+    [
+        (
+            {"identify_web_port_services": False},
+            subprocess.CalledProcessError(returncode=1, cmd="nmap"),
+        ),
+        ({"identify_web_port_services": False}, ({}, "unparsable service scan\n")),
+    ],
+    indirect=["nmap_agent_banner_script"],
 )
 def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
     nmap_agent_banner_script: nmap_agent.NmapAgent,
+    service_scan_output: tuple[dict[str, Any], str] | Exception,
     agent_mock: list[message.Message],
     agent_persist_mock: dict[str | bytes, str | bytes],
     mocker: plugin.MockerFixture,
     ipv4_msg: message.Message,
 ) -> None:
-    """A failed service scan keeps the open ports, web port names and OS of the ports-only scan."""
+    """A failed or unparsable service scan keeps the open ports, web port names and OS of the ports-only scan."""
     _process_ip(
         nmap_agent_banner_script,
         mocker,
@@ -3719,7 +3726,7 @@ def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
             _ip_scan_output(
                 SSH_PORT_BY_NUMBER_XML + ALL_WEB_PORTS_BY_NUMBER_XML, LINUX_OS_XML
             ),
-            subprocess.CalledProcessError(returncode=1, cmd="nmap"),
+            service_scan_output,
         ],
     )
 
@@ -3733,3 +3740,9 @@ def testNmapAgent_whenIpServiceScanFails_emitsThePortsOnlyScan(
         for m in agent_mock
         if m.selector == "v3.fingerprint.ip.v4.service.library"
     }
+    vulnerabilities = [m for m in agent_mock if m.selector == "v3.report.vulnerability"]
+    assert len(vulnerabilities) > 0
+    assert all(
+        "unparsable service scan" not in m.data["technical_detail"]
+        for m in vulnerabilities
+    )
