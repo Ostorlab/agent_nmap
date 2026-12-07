@@ -3,8 +3,11 @@
 The open ports of an IP do not depend on the name used to reach it, so a ports-only scan runs once per IP.
 The service scan runs for every domain on those ports; with service scan reuse on, the service scan of an IP
 is cached for 7 days when its result does not depend on the domain name.
+
+An IP asset whose web port services are not identified is scanned in the same two steps (see `scan_ip`).
 """
 
+import dataclasses
 import ipaddress
 import json
 import logging
@@ -17,6 +20,7 @@ from ostorlab.agent.mixins import agent_persist_mixin as persist_mixin
 from agent import generators
 from agent import nmap_options
 from agent import nmap_wrapper
+from agent import result_parser
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +106,105 @@ def scan_domain(
             raise errors[0]
         return None
     return merge_results(results=results)
+
+
+def scan_ip(
+    ip: str, mask: int, options: nmap_options.NmapOptions
+) -> tuple[dict[str, Any], str]:
+    """Scan one IP without identifying the services of its web ports.
+
+    A ports-only scan, keeping OS detection, finds the open ports; a service scan then runs on the open ports
+    other than the web ports, which are named http or https.
+
+    Args:
+        ip: IP address to scan.
+        mask: Mask of the single address, 32 for IPv4 or 128 for IPv6.
+        options: Options of the scan; the ports-only scan is derived from them.
+
+    Returns:
+        The XML and normal results of the ports-only scan, with the entries of the service scan in place of
+        the ports it covered; only the ports-only scan when the service scan fails.
+    """
+    discovery_options = dataclasses.replace(
+        nmap_options.get_port_discovery_options(options=options),
+        os_detection=options.os_detection,
+    )
+    scan_results, normal_results = nmap_wrapper.NmapWrapper(
+        options=discovery_options
+    ).scan_hosts(hosts=ip, mask=mask)
+    other_ports = [
+        port
+        for port in result_parser.get_open_ports(scan_results=scan_results)
+        if port not in nmap_options.WEB_PORTS
+    ]
+    if len(other_ports) > 0:
+        service_options = nmap_options.get_open_ports_scan_options(
+            options=dataclasses.replace(options, os_detection=False),
+            open_ports=other_ports,
+        )
+        logger.info(
+            "scanning the services of %s on ports %s", ip, ",".join(other_ports)
+        )
+        service_result = _scan_ip_services(ip=ip, mask=mask, options=service_options)
+        if service_result is not None:
+            service_results, service_normal_results = service_result
+            _replace_ports(scan_results=scan_results, service_results=service_results)
+            normal_results = "\n".join(
+                normal
+                for normal in (normal_results, service_normal_results)
+                if normal != ""
+            )
+    _name_web_port_services(scan_results=scan_results)
+    return scan_results, normal_results
+
+
+def _scan_ip_services(
+    ip: str, mask: int, options: nmap_options.NmapOptions
+) -> tuple[dict[str, Any], str] | None:
+    """Run the service scan of an IP, None when it fails, cannot be parsed or reports no host."""
+    try:
+        service_result = nmap_wrapper.NmapWrapper(options=options).scan_hosts(
+            hosts=ip, mask=mask
+        )
+    except subprocess.CalledProcessError as e:
+        logger.warning(
+            "could not scan the services of %s, keeping its ports-only scan: %s", ip, e
+        )
+        return None
+    if service_result[0].get("nmaprun") is None:
+        logger.warning(
+            "could not parse the service scan of %s, keeping its ports-only scan", ip
+        )
+        return None
+    if len(_hosts(scan_results=service_result[0])) == 0:
+        logger.warning(
+            "the service scan of %s reported no host, keeping its ports-only scan", ip
+        )
+        return None
+    return service_result
+
+
+def _replace_ports(
+    scan_results: dict[str, Any], service_results: dict[str, Any]
+) -> None:
+    """Put the port entries and host scripts of the service scan in place of those of the ports-only scan."""
+    service_hosts = _hosts(scan_results=service_results)
+    if len(service_hosts) == 0:
+        return
+    service_host = service_hosts[0]
+    service_ports = {
+        port.get("@portid"): port
+        for port in _as_list((service_host.get("ports") or {}).get("port"))
+    }
+    for host in _hosts(scan_results=scan_results):
+        ports = host.get("ports")
+        if isinstance(ports, dict):
+            ports["port"] = [
+                service_ports.get(port.get("@portid"), port)
+                for port in _as_list(ports.get("port"))
+            ]
+        if service_host.get("hostscript") is not None:
+            host["hostscript"] = service_host["hostscript"]
 
 
 def _scan_domain_on_ip(
