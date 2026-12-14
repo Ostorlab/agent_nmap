@@ -45,6 +45,7 @@ class ServiceLibraryFingerprint(TypedDict):
     library_name: str
     detail: str
     addr_version: str | None
+    cpe: str | None
 
 
 class DomainNameServiceLibraryFingerprint(TypedDict):
@@ -55,6 +56,7 @@ class DomainNameServiceLibraryFingerprint(TypedDict):
     library_version: str | None
     library_type: str
     detail: str
+    cpe: str | None
 
 
 BLACKLISTED_SERVICES = ["tcpwrapped"]
@@ -224,6 +226,7 @@ def get_service_libraries(
                         "library_version": data.get("product_version"),
                         "detail": data_product,
                         "addr_version": version,
+                        "cpe": data.get("cpe"),
                     }
                     libraries.append(fingerprint)
                 if (
@@ -243,6 +246,7 @@ def get_service_libraries(
                         "detail": data_banner,
                         "addr_version": version,
                         "library_version": None,
+                        "cpe": None,
                     }
                     libraries.append(fingerprint)
     return libraries
@@ -277,6 +281,7 @@ def get_domain_name_service_library_fingerprints(
                     "library_version": data.get("product_version"),
                     "library_type": "BACKEND_COMPONENT",
                     "detail": f"Nmap Detected {data_product} on {domain_name}",
+                    "cpe": data.get("cpe"),
                 }
                 if fp not in fingerprints:
                     fingerprints.append(fp)
@@ -293,6 +298,7 @@ def get_domain_name_service_library_fingerprints(
                     "library_version": None,
                     "library_type": "BACKEND_COMPONENT",
                     "detail": f"Nmap Detected {data_banner} on {domain_name}",
+                    "cpe": None,
                 }
                 if fp not in fingerprints:
                     fingerprints.append(fp)
