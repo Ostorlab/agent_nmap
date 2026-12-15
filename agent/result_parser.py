@@ -1,4 +1,5 @@
 from typing import Any
+from typing import NotRequired
 
 from typing_extensions import TypedDict
 
@@ -22,6 +23,7 @@ class PortService(TypedDict):
     banner: str | None
     address: str | None
     addr_version: str | None
+    details: NotRequired[list[dict[str, str]]]
 
 
 class OSFingerprint(TypedDict):
@@ -105,6 +107,8 @@ def get_port_services(scan_results: dict[str, Any]) -> list[PortService]:
                     "address": address,
                     "addr_version": version,
                 }
+                if "details" in data:
+                    service["details"] = data["details"]
                 port_services.append(service)
     return port_services
 

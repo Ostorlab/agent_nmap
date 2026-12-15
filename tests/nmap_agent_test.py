@@ -3941,3 +3941,168 @@ def testGetServiceLibraries_whenBannersNotReportedAsLibraries_returnsOnlyProduct
 
     assert [library["library_name"] for library in ip_libraries] == ["OpenSSH"]
     assert [library["library_name"] for library in domain_libraries] == ["OpenSSH"]
+
+
+SCRIPTS_PORTS_XML = (
+    '<port protocol="tcp" portid="22"><state state="open"/>'
+    '<service name="ssh" product="OpenSSH" version="8.9"/>'
+    '<script id="ssh-hostkey" output="256 aa:bb (ECDSA)">'
+    '<table><elem key="type">ecdsa</elem></table></script>'
+    '<script output="orphan output"/>'
+    '<script id="ssh-auth-methods"/>'
+    '<script id="banner" output="SSH-2.0-OpenSSH_8.9"/></port>'
+    '<port protocol="tcp" portid="80"><state state="open"/>'
+    '<service name="http"/>'
+    '<script id="http-title" output="Welcome"/></port>'
+    '<port protocol="tcp" portid="443"><state state="open"/>'
+    '<service name="https"/></port>'
+)
+
+
+def _port_service_details(
+    messages: list[message.Message], selector: str
+) -> dict[int, list[dict[str, str]] | None]:
+    """Details of each port service message of the selector, by port."""
+    return {
+        m.data["port"]: m.data.get("details")
+        for m in messages
+        if m.selector == selector
+    }
+
+
+def testAgentEmitServiceDetails_whenPortHasScripts_emitsDetailsInOrder(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Scripts with an id are listed in order; one without output keeps only its id; banner is unchanged."""
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=_ip_scan_output(SCRIPTS_PORTS_XML),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    details = _port_service_details(agent_mock, "v3.asset.ip.v4.port.service")
+    assert details[22] == [
+        {"script": "ssh-hostkey", "output": "256 aa:bb (ECDSA)"},
+        {"script": "ssh-auth-methods"},
+        {"script": "banner", "output": "SSH-2.0-OpenSSH_8.9"},
+    ]
+    assert _port_banners(agent_mock) == {"SSH-2.0-OpenSSH_8.9", None}
+
+
+def testAgentEmitServiceDetails_whenPortHasOneScript_emitsOneDetail(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=_ip_scan_output(SCRIPTS_PORTS_XML),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    details = _port_service_details(agent_mock, "v3.asset.ip.v4.port.service")
+    assert details[80] == [{"script": "http-title", "output": "Welcome"}]
+
+
+def testAgentEmitServiceDetails_whenPortHasNoScripts_emitsNoDetailsKey(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=_ip_scan_output(SCRIPTS_PORTS_XML),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    port_443 = next(m for m in agent_mock if m.data.get("port") == 443)
+    assert "details" not in port_443.data
+
+
+def testAgentEmitServiceDetails_whenPortOnlyHasScriptsWithoutId_emitsNoDetailsKey(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv4_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    ports_xml = (
+        '<port protocol="tcp" portid="22"><state state="open"/>'
+        '<service name="ssh"/><script output="orphan output"/></port>'
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=_ip_scan_output(ports_xml),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    port_22 = next(m for m in agent_mock if m.data.get("port") == 22)
+    assert "details" not in port_22.data
+
+
+def testAgentEmitServiceDetails_whenIpv6PortHasScripts_emitsDetailsOnIpv6Selector(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    ipv6_msg: message.Message,
+    mocker: plugin.MockerFixture,
+) -> None:
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=_ip_scan_output(
+            SCRIPTS_PORTS_XML,
+            ip="2600:3c01:224a:6e00:f03c:91ff:fe18:bb2f",
+            addrtype="ipv6",
+        ),
+    )
+
+    nmap_test_agent.process(ipv6_msg)
+
+    details = _port_service_details(agent_mock, "v3.asset.ip.v6.port.service")
+    assert details[80] == [{"script": "http-title", "output": "Welcome"}]
+    assert details[443] is None
+
+
+def testAgentEmitServiceDetails_whenScanningDomain_onlyIpServicesCarryDetails(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    mocker.patch(
+        "socket.getaddrinfo",
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
+        return_value=["22", "80", "443"],
+    )
+    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_domain",
+        return_value=_ip_scan_output(SCRIPTS_PORTS_XML),
+    )
+
+    nmap_test_agent.process(domain_msg)
+
+    domain_services = [
+        m for m in agent_mock if m.selector == "v3.asset.domain_name.service"
+    ]
+    ip_details = _port_service_details(agent_mock, "v3.asset.ip.v4.port.service")
+    assert len(domain_services) == 3
+    assert all("details" not in m.data for m in domain_services) is True
+    assert ip_details[80] == [{"script": "http-title", "output": "Welcome"}]

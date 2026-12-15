@@ -68,7 +68,28 @@ def get_host_services(host: dict[str, Any]) -> Iterator[dict[str, Any]]:
         data["product"] = port.get("service", {}).get("@product", "")
         data["product_version"] = port.get("service", {}).get("@version", "")
         data["banner"] = get_script_by_name(name="banner", port=port)
+        details = _script_details(port)
+        if len(details) > 0:
+            data["details"] = details
         yield data
+
+
+def _script_details(port: dict[str, Any]) -> list[dict[str, str]]:
+    """The id and output of each script that ran on the port, in document order."""
+    scripts = port.get("script", [])
+    # xmltodict returns a dict for a single script and a list for several.
+    if isinstance(scripts, dict):
+        scripts = [scripts]
+    details = []
+    for script in scripts:
+        script_id = script.get("@id")
+        if script_id is None:
+            continue
+        detail = {"script": script_id}
+        if script.get("@output") is not None:
+            detail["output"] = script["@output"]
+        details.append(detail)
+    return details
 
 
 def _service_name(name: str, tunnel: str | None) -> str:
