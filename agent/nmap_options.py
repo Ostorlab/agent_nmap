@@ -276,21 +276,12 @@ def get_open_ports_scans_options(
     ]
 
 
-def get_open_ports_scan_options(
-    options: NmapOptions, open_ports: list[str]
-) -> NmapOptions:
-    """Version of the options that scans only the given open ports.
+def _get_ports_scan_options(options: NmapOptions, ports: str) -> NmapOptions:
+    """Version of the options that scans only the given -p value.
 
     Port selection by top ports or fast mode is cleared so that -p applies, and host discovery
     is skipped with -Pn, since the host is known to be up.
     """
-    return _get_ports_scan_options(
-        options=options, ports=",".join(build_port_ranges(ports=open_ports))
-    )
-
-
-def _get_ports_scan_options(options: NmapOptions, ports: str) -> NmapOptions:
-    """The options scanning the -p value, without top ports, fast mode or host discovery."""
     return dataclasses.replace(
         options,
         ports=ports,
