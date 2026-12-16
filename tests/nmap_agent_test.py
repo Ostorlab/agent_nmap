@@ -3986,3 +3986,43 @@ def testGetOpenPortsScansOptions_whenEveryOddPortIsOpen_splitsPortsUnderTheArgum
         assert len(scan_options.ports) <= nmap_options.MAX_PORTS_ARGUMENT_LENGTH
         scanned_ports.extend(scan_options.ports.split(","))
     assert sorted(scanned_ports, key=int) == open_ports
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"os": True}],
+    indirect=True,
+)
+def testNmapAgent_whenOpenPortsExceedArgumentBudget_scansEveryChunkWithOsDetectionOnFirstOnly(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The open ports are spread over several scans, covering all of them, and only the first runs OS detection."""
+    mocker.patch.object(nmap_options, "MAX_PORTS_ARGUMENT_LENGTH", 6)
+    open_ports = ["22", "24", "26", "28", "30"]
+
+    scans_options = _process_domain_with_open_ports(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        open_ports,
+        [
+            "".join(
+                f'<port protocol="tcp" portid="{port}"><state state="open"/>'
+                '<service name="unknown"/></port>'
+                for port in chunk
+            )
+            for chunk in (open_ports[:2], open_ports[2:4], open_ports[4:])
+        ],
+    )
+
+    assert [o.ports for o in scans_options] == ["22,24", "26,28", "30"]
+    assert [o.os_detection for o in scans_options] == [True, False, False]
+    assert sorted(
+        m.data["port"]
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    ) == [22, 24, 26, 28, 30]

@@ -237,12 +237,12 @@ def build_port_ranges(ports: list[str]) -> list[str]:
     return ranges
 
 
-def split_port_ranges(ports: list[str]) -> list[str]:
-    """Port list as -p values, each shorter than MAX_PORTS_ARGUMENT_LENGTH, together covering every port."""
+def split_port_ranges(port_ranges: list[str]) -> list[str]:
+    """Port ranges as -p values, each shorter than MAX_PORTS_ARGUMENT_LENGTH, together covering every range."""
     values: list[str] = []
     current: list[str] = []
     current_length = 0
-    for port_range in build_port_ranges(ports=ports):
+    for port_range in port_ranges:
         if (
             len(current) > 0
             and current_length + len(port_range) + 1 > MAX_PORTS_ARGUMENT_LENGTH
@@ -260,11 +260,19 @@ def split_port_ranges(ports: list[str]) -> list[str]:
 def get_open_ports_scans_options(
     options: NmapOptions, open_ports: list[str]
 ) -> list[NmapOptions]:
-    """Versions of the options that together scan the given open ports, each with a bounded -p value."""
-    scan_options = get_open_ports_scan_options(options=options, open_ports=open_ports)
+    """Versions of the options that together scan the given open ports, each with a bounded -p value.
+
+    Only the first scan keeps the OS detection, a host level option that the other scans would repeat.
+    """
+    ports_values = split_port_ranges(port_ranges=build_port_ranges(ports=open_ports))
     return [
-        dataclasses.replace(scan_options, ports=ports)
-        for ports in split_port_ranges(ports=open_ports)
+        _get_ports_scan_options(
+            options=options
+            if index == 0
+            else dataclasses.replace(options, os_detection=False),
+            ports=ports,
+        )
+        for index, ports in enumerate(ports_values)
     ]
 
 
@@ -276,9 +284,16 @@ def get_open_ports_scan_options(
     Port selection by top ports or fast mode is cleared so that -p applies, and host discovery
     is skipped with -Pn, since the host is known to be up.
     """
+    return _get_ports_scan_options(
+        options=options, ports=",".join(build_port_ranges(ports=open_ports))
+    )
+
+
+def _get_ports_scan_options(options: NmapOptions, ports: str) -> NmapOptions:
+    """The options scanning the -p value, without top ports, fast mode or host discovery."""
     return dataclasses.replace(
         options,
-        ports=",".join(build_port_ranges(ports=open_ports)),
+        ports=ports,
         top_ports=None,
         fast_mode=False,
         no_ping=True,
