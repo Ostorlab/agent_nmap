@@ -117,10 +117,10 @@ class NmapWrapper:
 
         subprocess.run(command, check=True)
 
-        with open(XML_OUTPUT_PATH, "r", encoding="utf-8") as o:
+        with open(XML_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             scan_results = parse_output(o.read())
 
-        with open(NORMAL_OUTPUT_PATH, "r", encoding="utf-8") as o:
+        with open(NORMAL_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             normal_results = o.read()
 
         return scan_results, normal_results
@@ -142,7 +142,7 @@ class NmapWrapper:
         command = self.construct_command_host(host=host, mask=mask)
         subprocess.run(command, check=True)
 
-        with open(XML_OUTPUT_PATH, "r", encoding="utf-8") as o:
+        with open(XML_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             scan_results = parse_output(o.read())
 
         if scan_results == {}:
@@ -168,10 +168,10 @@ class NmapWrapper:
         )
         subprocess.run(command, check=True)
 
-        with open(XML_OUTPUT_PATH, "r", encoding="utf-8") as o:
+        with open(XML_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             scan_results = parse_output(o.read())
 
-        with open(NORMAL_OUTPUT_PATH, "r", encoding="utf-8") as o:
+        with open(NORMAL_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             normal_results = o.read()
 
         return scan_results, normal_results

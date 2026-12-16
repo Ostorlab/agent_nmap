@@ -340,6 +340,35 @@ def testNmapWrapper_whenScanningDomainOverIpv4_doesNotAddIpv6Flag(
     assert run_mock.call_args.args[0][-1] == "ostorlab.co"
 
 
+def testNmapWrapper_whenScanningDomainAndOutputHoldsNonUtf8Bytes_returnsResults(
+    mocker: plugin.MockerFixture, tmp_path: pathlib.Path
+) -> None:
+    """Non-UTF-8 bytes in the nmap output files are replaced instead of raising."""
+    xml_path = tmp_path / "xmloutput"
+    normal_path = tmp_path / "normal"
+    xml_path.write_bytes(b"<nmaprun><banner>\xd0</banner></nmaprun>")
+    normal_path.write_bytes(b"banner: \xd0")
+    mocker.patch("subprocess.run")
+    mocker.patch.object(nmap_wrapper, "XML_OUTPUT_PATH", str(xml_path))
+    mocker.patch.object(nmap_wrapper, "NORMAL_OUTPUT_PATH", str(normal_path))
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        timing_template=nmap_options.TimingTemplate.T5,
+        scripts=None,
+        script_default=False,
+        version_detection=True,
+        os_detection=False,
+        no_ping=True,
+    )
+    client = nmap_wrapper.NmapWrapper(options)
+
+    scan_results, normal_results = client.scan_domain(domain_name="ostorlab.co")
+
+    assert "nmaprun" in scan_results
+    assert normal_results.startswith("banner: ")
+
+
 def testNmapWrapper_whenDiscoveryOutputCannotBeParsed_raisesOutputParsingError(
     mocker: plugin.MockerFixture,
 ) -> None:
