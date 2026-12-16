@@ -8,6 +8,7 @@ IP_VERSIONS = {"ipv4": 4, "ipv6": 6}
 # nmap names the protocol it found inside a TLS tunnel; these are the names of their TLS forms.
 TLS_SERVICE_NAMES = {"http": "https"}
 TLS_TUNNEL = "ssl"
+APPLICATION_CPE_PREFIX = "cpe:/a:"
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,19 @@ def get_host_services(host: dict[str, Any]) -> Iterator[dict[str, Any]]:
         data["product"] = port.get("service", {}).get("@product", "")
         data["product_version"] = port.get("service", {}).get("@version", "")
         data["banner"] = get_script_by_name(name="banner", port=port)
+        data["cpe"] = _application_cpe(port.get("service", {}).get("cpe"))
         yield data
+
+
+def _application_cpe(cpe: str | list[str] | None) -> str | None:
+    """The first application CPE of a service, as nmap reports it (a string or a list of strings)."""
+    if cpe is None:
+        return None
+    cpes = [cpe] if isinstance(cpe, str) else cpe
+    for value in cpes:
+        if value.startswith(APPLICATION_CPE_PREFIX):
+            return value
+    return None
 
 
 def _service_name(name: str, tunnel: str | None) -> str:

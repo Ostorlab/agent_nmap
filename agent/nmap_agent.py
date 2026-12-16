@@ -523,9 +523,12 @@ class NmapAgent(
                 domain_name,
                 report_banners_as_libraries=self._report_banners_as_libraries,
             ):
+                data_dict = dict(fingerprint)
+                if data_dict["cpe"] is None:
+                    data_dict.pop("cpe")
                 self.emit(
                     selector="v3.fingerprint.domain_name.service.library",
-                    data=dict(fingerprint),
+                    data=data_dict,
                 )
 
     def _emit_service_library_fingerprints(self, scan_results: dict[str, Any]) -> None:
@@ -545,6 +548,8 @@ class NmapAgent(
                 raise ValueError(f"Incorrect ip version {version}")
             data_dict = dict(data)
             data_dict.pop("addr_version")
+            if data_dict["cpe"] is None:
+                data_dict.pop("cpe")
             self.emit(selector, data_dict)
 
     def _emit_os_fingerprints(self, scan_results: dict[str, Any]) -> None:

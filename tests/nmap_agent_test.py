@@ -1242,6 +1242,221 @@ def testAgent_whenServiceWithProductAndVersion_fingerprintMessageShouldHaveLibra
     assert fingerprint_msg.data["library_version"] == "7.4"
 
 
+def _product_scan_with_cpe(
+    address: str, address_type: str, cpe: str | list[str] | None
+) -> dict[str, Any]:
+    """Nmap scan result of one host with an open OpenSSH port, carrying the given service CPE."""
+    service: dict[str, Any] = {
+        "@name": "ssh",
+        "@product": "OpenSSH",
+        "@version": "7.4",
+    }
+    if cpe is not None:
+        service["cpe"] = cpe
+    return {
+        "nmaprun": {
+            "host": {
+                "address": {"@addr": address, "@addrtype": address_type},
+                "ports": {
+                    "port": {
+                        "@portid": "22",
+                        "@protocol": "tcp",
+                        "state": {"@state": "open"},
+                        "service": service,
+                    }
+                },
+            }
+        }
+    }
+
+
+def testAgent_whenIpv4ServiceHasApplicationCpe_fingerprintMessageCarriesCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    ipv4_msg: message.Message,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Ensure the product fingerprint carries the CPE nmap reports for the service."""
+    del agent_persist_mock
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(
+            _product_scan_with_cpe("127.0.0.1", "ipv4", "cpe:/a:openbsd:openssh:7.4"),
+            "",
+        ),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    fingerprints = [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
+    ]
+    assert len(fingerprints) == 1
+    assert fingerprints[0].data["library_name"] == "OpenSSH"
+    assert fingerprints[0].data["cpe"] == "cpe:/a:openbsd:openssh:7.4"
+
+
+def testAgent_whenIpv6ServiceHasSeveralCpes_fingerprintMessageCarriesFirstApplicationCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    ipv6_msg: message.Message,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Ensure the first application CPE of the list is used, and OS CPEs are skipped."""
+    del agent_persist_mock
+    cpes = [
+        "cpe:/o:linux:linux_kernel",
+        "cpe:/a:openbsd:openssh:8.9p1",
+        "cpe:/a:other:thing",
+    ]
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(_product_scan_with_cpe("2001:db8::10", "ipv6", cpes), ""),
+    )
+
+    nmap_test_agent.process(ipv6_msg)
+
+    fingerprints = [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v6.service.library"
+    ]
+    assert len(fingerprints) == 1
+    assert fingerprints[0].data["cpe"] == "cpe:/a:openbsd:openssh:8.9p1"
+
+
+@pytest.mark.parametrize(
+    "cpe",
+    [None, "cpe:/o:linux:linux_kernel", ["cpe:/o:linux:linux_kernel"], []],
+    ids=["missing", "os_only", "os_only_list", "empty_list"],
+)
+def testAgent_whenServiceHasNoApplicationCpe_fingerprintMessageHasNoCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    ipv4_msg: message.Message,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    cpe: str | list[str] | None,
+) -> None:
+    """Ensure the CPE field stays unset when the service has no application CPE."""
+    del agent_persist_mock
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        return_value=(_product_scan_with_cpe("127.0.0.1", "ipv4", cpe), ""),
+    )
+
+    nmap_test_agent.process(ipv4_msg)
+
+    fingerprints = [
+        m for m in agent_mock if m.selector == "v3.fingerprint.ip.v4.service.library"
+    ]
+    assert len(fingerprints) == 1
+    assert "cpe" not in fingerprints[0].data
+
+
+def testAgent_whenPortHasBannerAndHostHasOs_onlyProductFingerprintCarriesCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    ipv4_msg: message.Message,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> None:
+    """Ensure the banner and OS fingerprints never carry a CPE."""
+    del agent_persist_mock
+    scan = _product_scan_with_cpe("127.0.0.1", "ipv4", "cpe:/a:openbsd:openssh:7.4")
+    scan["nmaprun"]["host"]["ports"]["port"]["script"] = {
+        "@id": "banner",
+        "@output": "SSH-2.0-OpenSSH_7.4",
+    }
+    scan["nmaprun"]["host"]["os"] = {
+        "osmatch": [
+            {
+                "@name": "Microsoft Windows 10 1511",
+                "@accuracy": "88",
+                "@line": "69505",
+                "osclass": {
+                    "@type": "specialized",
+                    "@vendor": "Microsoft",
+                    "@osfamily": "Windows",
+                    "@osgen": "10",
+                    "@accuracy": "88",
+                    "cpe": "cpe:/o:microsoft:windows_10:1511",
+                },
+            }
+        ]
+    }
+    mocker.patch("agent.nmap_wrapper.NmapWrapper.scan_hosts", return_value=(scan, ""))
+
+    nmap_test_agent.process(ipv4_msg)
+
+    cpe_by_library = {
+        m.data["library_name"]: m.data.get("cpe")
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.ip.v4.service.library"
+    }
+    assert cpe_by_library == {
+        "OpenSSH": "cpe:/a:openbsd:openssh:7.4",
+        "SSH-2.0-OpenSSH_7.4": None,
+        "Windows": None,
+    }
+
+
+def testAgentScanDomain_whenServicesHaveCpe_fingerprintsCarryCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    scan_of_each_domain_address: mock.MagicMock,
+) -> None:
+    """Ensure the domain and IP product fingerprints carry the service CPE unchanged."""
+    nmap_test_agent.process(domain_msg)
+
+    domain_fingerprints = [
+        m
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.domain_name.service.library"
+    ]
+    ip_fingerprints = [
+        m
+        for m in agent_mock
+        if m.selector
+        in {
+            "v3.fingerprint.ip.v4.service.library",
+            "v3.fingerprint.ip.v6.service.library",
+        }
+    ]
+    assert len(domain_fingerprints) == 2
+    assert len(ip_fingerprints) == 6
+    assert all(
+        m.data["cpe"] == "cpe:/a:igor_sysoev:nginx"
+        for m in domain_fingerprints + ip_fingerprints
+    )
+
+
+def testAgentScanDomain_whenServicesHaveNoCpe_domainFingerprintsHaveNoCpe(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    scan_of_each_domain_address: mock.MagicMock,
+    fake_output_domain_addresses: dict[str, Any],
+) -> None:
+    """Ensure a service without CPE yields a domain fingerprint with the field unset."""
+    for host in fake_output_domain_addresses["nmaprun"]["host"]:
+        for port in host["ports"]["port"]:
+            del port["service"]["cpe"]
+
+    nmap_test_agent.process(domain_msg)
+
+    domain_fingerprints = [
+        m
+        for m in agent_mock
+        if m.selector == "v3.fingerprint.domain_name.service.library"
+    ]
+    assert len(domain_fingerprints) == 2
+    assert all("cpe" not in m.data for m in domain_fingerprints)
+
+
 def testAgent_whenHostHaveOs_fingerprintMessageShouldHaveOs(
     nmap_test_agent: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],
