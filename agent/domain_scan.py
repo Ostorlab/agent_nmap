@@ -138,22 +138,26 @@ def scan_ip(
         if port not in nmap_options.WEB_PORTS
     ]
     if len(other_ports) > 0:
-        service_options = nmap_options.get_open_ports_scan_options(
-            options=dataclasses.replace(options, os_detection=False),
-            open_ports=other_ports,
-        )
         logger.info(
             "scanning the services of %s on ports %s", ip, ",".join(other_ports)
         )
-        service_result = _scan_ip_services(ip=ip, mask=mask, options=service_options)
-        if service_result is not None:
-            service_results, service_normal_results = service_result
-            _replace_ports(scan_results=scan_results, service_results=service_results)
-            normal_results = "\n".join(
-                normal
-                for normal in (normal_results, service_normal_results)
-                if normal != ""
+        for service_options in nmap_options.get_open_ports_scans_options(
+            options=dataclasses.replace(options, os_detection=False),
+            open_ports=other_ports,
+        ):
+            service_result = _scan_ip_services(
+                ip=ip, mask=mask, options=service_options
             )
+            if service_result is not None:
+                service_results, service_normal_results = service_result
+                _replace_ports(
+                    scan_results=scan_results, service_results=service_results
+                )
+                normal_results = "\n".join(
+                    normal
+                    for normal in (normal_results, service_normal_results)
+                    if normal != ""
+                )
     _name_web_port_services(scan_results=scan_results)
     return scan_results, normal_results
 
@@ -279,24 +283,22 @@ def _get_service_scans_options(
     scan of the web ports and a service scan of the other ports.
     """
     if identify_web_port_services is True:
-        return [
-            nmap_options.get_open_ports_scan_options(
-                options=options, open_ports=open_ports
-            )
-        ]
+        return nmap_options.get_open_ports_scans_options(
+            options=options, open_ports=open_ports
+        )
     web_ports = [port for port in open_ports if port in nmap_options.WEB_PORTS]
     other_ports = [port for port in open_ports if port not in nmap_options.WEB_PORTS]
     scans_options: list[nmap_options.NmapOptions] = []
     if len(web_ports) > 0:
-        scans_options.append(
-            nmap_options.get_open_ports_scan_options(
+        scans_options.extend(
+            nmap_options.get_open_ports_scans_options(
                 options=nmap_options.get_port_discovery_options(options=options),
                 open_ports=web_ports,
             )
         )
     if len(other_ports) > 0:
-        scans_options.append(
-            nmap_options.get_open_ports_scan_options(
+        scans_options.extend(
+            nmap_options.get_open_ports_scans_options(
                 options=options, open_ports=other_ports
             )
         )

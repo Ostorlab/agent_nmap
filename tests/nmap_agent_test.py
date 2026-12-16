@@ -3966,3 +3966,23 @@ def testGetOpenPortsScanOptions_whenPortsAreScattered_keepsSinglePortsAndRanges(
     )
 
     assert service_options.ports == "22,80-82,443"
+
+
+def testGetOpenPortsScansOptions_whenEveryOddPortIsOpen_splitsPortsUnderTheArgumentBudget() -> (
+    None
+):
+    """Ports that cannot be collapsed into ranges are spread over several scans, each with a bounded -p value."""
+    options = nmap_options.NmapOptions()
+    open_ports = [str(port) for port in range(1, 65536, 2)]
+
+    scans_options = nmap_options.get_open_ports_scans_options(
+        options=options, open_ports=open_ports
+    )
+
+    assert len(scans_options) > 1
+    scanned_ports = []
+    for scan_options in scans_options:
+        assert scan_options.ports is not None
+        assert len(scan_options.ports) <= nmap_options.MAX_PORTS_ARGUMENT_LENGTH
+        scanned_ports.extend(scan_options.ports.split(","))
+    assert sorted(scanned_ports, key=int) == open_ports

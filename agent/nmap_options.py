@@ -14,6 +14,7 @@ WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
 # Service names of the web ports when nmap does not identify their service.
 WEB_PORT_SERVICE_NAMES = {"80": "http", "443": "https", "8080": "http", "8443": "https"}
 MAX_PORT = 65535
+MAX_PORTS_ARGUMENT_LENGTH = 64000
 
 
 class TimingTemplate(enum.Enum):
@@ -220,8 +221,8 @@ def get_port_discovery_options(options: NmapOptions) -> NmapOptions:
     )
 
 
-def build_port_ranges(ports: list[str]) -> str:
-    """Port list as consecutive port ranges, in the syntax of -p."""
+def build_port_ranges(ports: list[str]) -> list[str]:
+    """Port list as consecutive port ranges, each in the syntax of -p."""
     numbers = sorted({int(port) for port in ports})
     ranges = []
     index = 0
@@ -233,7 +234,38 @@ def build_port_ranges(ports: list[str]) -> str:
             last = numbers[index]
         ranges.append(str(first) if first == last else f"{first}-{last}")
         index += 1
-    return ",".join(ranges)
+    return ranges
+
+
+def split_port_ranges(ports: list[str]) -> list[str]:
+    """Port list as -p values, each shorter than MAX_PORTS_ARGUMENT_LENGTH, together covering every port."""
+    values: list[str] = []
+    current: list[str] = []
+    current_length = 0
+    for port_range in build_port_ranges(ports=ports):
+        if (
+            len(current) > 0
+            and current_length + len(port_range) + 1 > MAX_PORTS_ARGUMENT_LENGTH
+        ):
+            values.append(",".join(current))
+            current = []
+            current_length = 0
+        current.append(port_range)
+        current_length += len(port_range) + 1
+    if len(current) > 0:
+        values.append(",".join(current))
+    return values
+
+
+def get_open_ports_scans_options(
+    options: NmapOptions, open_ports: list[str]
+) -> list[NmapOptions]:
+    """Versions of the options that together scan the given open ports, each with a bounded -p value."""
+    scan_options = get_open_ports_scan_options(options=options, open_ports=open_ports)
+    return [
+        dataclasses.replace(scan_options, ports=ports)
+        for ports in split_port_ranges(ports=open_ports)
+    ]
 
 
 def get_open_ports_scan_options(
@@ -246,7 +278,7 @@ def get_open_ports_scan_options(
     """
     return dataclasses.replace(
         options,
-        ports=build_port_ranges(ports=open_ports),
+        ports=",".join(build_port_ranges(ports=open_ports)),
         top_ports=None,
         fast_mode=False,
         no_ping=True,
