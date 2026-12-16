@@ -220,6 +220,22 @@ def get_port_discovery_options(options: NmapOptions) -> NmapOptions:
     )
 
 
+def build_port_ranges(ports: list[str]) -> str:
+    """Port list as consecutive port ranges, in the syntax of -p."""
+    numbers = sorted({int(port) for port in ports})
+    ranges = []
+    index = 0
+    while index < len(numbers):
+        first = numbers[index]
+        last = first
+        while index + 1 < len(numbers) and numbers[index + 1] == last + 1:
+            index += 1
+            last = numbers[index]
+        ranges.append(str(first) if first == last else f"{first}-{last}")
+        index += 1
+    return ",".join(ranges)
+
+
 def get_open_ports_scan_options(
     options: NmapOptions, open_ports: list[str]
 ) -> NmapOptions:
@@ -230,7 +246,7 @@ def get_open_ports_scan_options(
     """
     return dataclasses.replace(
         options,
-        ports=",".join(open_ports),
+        ports=build_port_ranges(ports=open_ports),
         top_ports=None,
         fast_mode=False,
         no_ping=True,

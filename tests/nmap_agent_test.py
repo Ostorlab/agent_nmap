@@ -3941,3 +3941,28 @@ def testGetServiceLibraries_whenBannersNotReportedAsLibraries_returnsOnlyProduct
 
     assert [library["library_name"] for library in ip_libraries] == ["OpenSSH"]
     assert [library["library_name"] for library in domain_libraries] == ["OpenSSH"]
+
+
+def testGetOpenPortsScanOptions_whenAllPortsAreOpen_collapsesPortsIntoRanges() -> None:
+    """The -p value of a host with every port open stays short instead of listing each port."""
+    options = nmap_options.NmapOptions(ports="1-100")
+    open_ports = [str(port) for port in range(1, 65536)]
+
+    service_options = nmap_options.get_open_ports_scan_options(
+        options=options, open_ports=open_ports
+    )
+
+    assert service_options.ports == "1-65535"
+
+
+def testGetOpenPortsScanOptions_whenPortsAreScattered_keepsSinglePortsAndRanges() -> (
+    None
+):
+    """Consecutive open ports become ranges and isolated ports stay as they are."""
+    options = nmap_options.NmapOptions()
+
+    service_options = nmap_options.get_open_ports_scan_options(
+        options=options, open_ports=["22", "80", "81", "82", "443"]
+    )
+
+    assert service_options.ports == "22,80-82,443"
