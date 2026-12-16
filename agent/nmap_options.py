@@ -14,7 +14,7 @@ WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
 # Service names of the web ports when nmap does not identify their service.
 WEB_PORT_SERVICE_NAMES = {"80": "http", "443": "https", "8080": "http", "8443": "https"}
 MAX_PORT = 65535
-MAX_PORTS_ARGUMENT_LENGTH = 64000
+MAX_PORTS_ARGUMENT_LENGTH = 120000
 
 
 class TimingTemplate(enum.Enum):
