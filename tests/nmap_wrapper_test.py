@@ -340,6 +340,48 @@ def testNmapWrapper_whenScanningDomainOverIpv4_doesNotAddIpv6Flag(
     assert run_mock.call_args.args[0][-1] == "ostorlab.co"
 
 
+@pytest.mark.parametrize(
+    "entry_point", ["scan_hosts", "discover_open_ports", "scan_domain"]
+)
+def testNmapWrapper_whenOutputHoldsNonUtf8Bytes_returnsResults(
+    mocker: plugin.MockerFixture, tmp_path: pathlib.Path, entry_point: str
+) -> None:
+    """Non-UTF-8 bytes in the nmap output files are replaced instead of raising."""
+    xml_path = tmp_path / "xmloutput"
+    normal_path = tmp_path / "normal"
+    xml_path.write_bytes(
+        b'<nmaprun><host><address addr="35.219.200.16" addrtype="ipv4"/><ports>'
+        b'<port protocol="tcp" portid="80"><state state="open"/>'
+        b'<service banner="\xd0"/></port></ports></host></nmaprun>'
+    )
+    normal_path.write_bytes(b"banner: \xd0")
+    mocker.patch("subprocess.run")
+    mocker.patch.object(nmap_wrapper, "XML_OUTPUT_PATH", str(xml_path))
+    mocker.patch.object(nmap_wrapper, "NORMAL_OUTPUT_PATH", str(normal_path))
+    options = nmap_options.NmapOptions(
+        dns_resolution=False,
+        ports="443",
+        timing_template=nmap_options.TimingTemplate.T5,
+        scripts=None,
+        script_default=False,
+        version_detection=True,
+        os_detection=False,
+        no_ping=True,
+    )
+    client = nmap_wrapper.NmapWrapper(options)
+
+    if entry_point == "discover_open_ports":
+        assert client.discover_open_ports("35.219.200.16") == ["80"]
+        return
+    if entry_point == "scan_hosts":
+        scan_results, normal_results = client.scan_hosts("35.219.200.16", 32)
+    else:
+        scan_results, normal_results = client.scan_domain(domain_name="ostorlab.co")
+
+    assert "nmaprun" in scan_results
+    assert normal_results.startswith("banner: ")
+
+
 def testNmapWrapper_whenDiscoveryOutputCannotBeParsed_raisesOutputParsingError(
     mocker: plugin.MockerFixture,
 ) -> None:
