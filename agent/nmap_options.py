@@ -14,6 +14,7 @@ WEB_PORTS = frozenset({"80", "443", "8080", "8443"})
 # Service names of the web ports when nmap does not identify their service.
 WEB_PORT_SERVICE_NAMES = {"80": "http", "443": "https", "8080": "http", "8443": "https"}
 MAX_PORT = 65535
+MAX_PORTS_ARGUMENT_LENGTH = 120000
 
 
 class TimingTemplate(enum.Enum):
@@ -220,17 +221,70 @@ def get_port_discovery_options(options: NmapOptions) -> NmapOptions:
     )
 
 
-def get_open_ports_scan_options(
+def build_port_ranges(ports: list[str]) -> list[str]:
+    """Port list as consecutive port ranges, each in the syntax of -p."""
+    numbers = sorted({int(port) for port in ports})
+    ranges = []
+    index = 0
+    while index < len(numbers):
+        first = numbers[index]
+        last = first
+        while index + 1 < len(numbers) and numbers[index + 1] == last + 1:
+            index += 1
+            last = numbers[index]
+        ranges.append(str(first) if first == last else f"{first}-{last}")
+        index += 1
+    return ranges
+
+
+def split_port_ranges(port_ranges: list[str]) -> list[str]:
+    """Port ranges as -p values, each shorter than MAX_PORTS_ARGUMENT_LENGTH, together covering every range."""
+    values: list[str] = []
+    current: list[str] = []
+    current_length = 0
+    for port_range in port_ranges:
+        if (
+            len(current) > 0
+            and current_length + len(port_range) + 1 > MAX_PORTS_ARGUMENT_LENGTH
+        ):
+            values.append(",".join(current))
+            current = []
+            current_length = 0
+        current.append(port_range)
+        current_length += len(port_range) + 1
+    if len(current) > 0:
+        values.append(",".join(current))
+    return values
+
+
+def get_open_ports_scans_options(
     options: NmapOptions, open_ports: list[str]
-) -> NmapOptions:
-    """Version of the options that scans only the given open ports.
+) -> list[NmapOptions]:
+    """Versions of the options that together scan the given open ports, each with a bounded -p value.
+
+    Only the first scan keeps the OS detection, a host level option that the other scans would repeat.
+    """
+    ports_values = split_port_ranges(port_ranges=build_port_ranges(ports=open_ports))
+    return [
+        _get_ports_scan_options(
+            options=options
+            if index == 0
+            else dataclasses.replace(options, os_detection=False),
+            ports=ports,
+        )
+        for index, ports in enumerate(ports_values)
+    ]
+
+
+def _get_ports_scan_options(options: NmapOptions, ports: str) -> NmapOptions:
+    """Version of the options that scans only the given -p value.
 
     Port selection by top ports or fast mode is cleared so that -p applies, and host discovery
     is skipped with -Pn, since the host is known to be up.
     """
     return dataclasses.replace(
         options,
-        ports=",".join(open_ports),
+        ports=ports,
         top_ports=None,
         fast_mode=False,
         no_ping=True,

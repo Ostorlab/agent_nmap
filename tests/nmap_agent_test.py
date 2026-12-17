@@ -4156,3 +4156,145 @@ def testGetServiceLibraries_whenBannersNotReportedAsLibraries_returnsOnlyProduct
 
     assert [library["library_name"] for library in ip_libraries] == ["OpenSSH"]
     assert [library["library_name"] for library in domain_libraries] == ["OpenSSH"]
+
+
+def testGetOpenPortsScansOptions_whenAllPortsAreOpen_collapsesPortsIntoRanges() -> None:
+    """The -p value of a host with every port open stays short instead of listing each port."""
+    options = nmap_options.NmapOptions(ports="1-100")
+    open_ports = [str(port) for port in range(1, 65536)]
+
+    scans_options = nmap_options.get_open_ports_scans_options(
+        options=options, open_ports=open_ports
+    )
+
+    assert [o.ports for o in scans_options] == ["1-65535"]
+
+
+def testGetOpenPortsScansOptions_whenPortsAreScattered_keepsSinglePortsAndRanges() -> (
+    None
+):
+    """Consecutive open ports become ranges and isolated ports stay as they are."""
+    options = nmap_options.NmapOptions()
+
+    scans_options = nmap_options.get_open_ports_scans_options(
+        options=options, open_ports=["22", "80", "81", "82", "443"]
+    )
+
+    assert [o.ports for o in scans_options] == ["22,80-82,443"]
+
+
+def testGetOpenPortsScansOptions_whenEveryOddPortIsOpen_splitsPortsUnderTheArgumentBudget() -> (
+    None
+):
+    """Ports that cannot be collapsed into ranges are spread over several scans, each with a bounded -p value."""
+    options = nmap_options.NmapOptions()
+    open_ports = [str(port) for port in range(1, 65536, 2)]
+
+    scans_options = nmap_options.get_open_ports_scans_options(
+        options=options, open_ports=open_ports
+    )
+
+    assert len(scans_options) > 1
+    scanned_ports = []
+    for scan_options in scans_options:
+        assert scan_options.ports is not None
+        assert len(scan_options.ports) <= nmap_options.MAX_PORTS_ARGUMENT_LENGTH
+        scanned_ports.extend(scan_options.ports.split(","))
+    assert sorted(scanned_ports, key=int) == open_ports
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"os": True}],
+    indirect=True,
+)
+def testNmapAgent_whenOpenPortsExceedArgumentBudget_scansEveryChunkWithOsDetectionOnFirstOnly(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    tmp_path: pathlib.Path,
+) -> None:
+    """The open ports are spread over several scans, covering all of them, and only the first runs OS detection."""
+    mocker.patch.object(nmap_options, "MAX_PORTS_ARGUMENT_LENGTH", 6)
+    open_ports = ["22", "24", "26", "28", "30"]
+
+    scans_options = _process_domain_with_open_ports(
+        nmap_agent_banner_script,
+        mocker,
+        tmp_path,
+        open_ports,
+        [
+            "".join(
+                f'<port protocol="tcp" portid="{port}"><state state="open"/>'
+                '<service name="unknown"/></port>'
+                for port in chunk
+            )
+            for chunk in (open_ports[:2], open_ports[2:4], open_ports[4:])
+        ],
+    )
+
+    assert [o.ports for o in scans_options] == ["22,24", "26,28", "30"]
+    assert [o.os_detection for o in scans_options] == [True, False, False]
+    assert sorted(
+        m.data["port"]
+        for m in agent_mock
+        if m.selector == "v3.asset.domain_name.service"
+    ) == [22, 24, 26, 28, 30]
+
+
+def build_unknown_port_xml(port: str) -> str:
+    """Port entry of an open port whose service is unknown."""
+    return (
+        f'<port protocol="tcp" portid="{port}"><state state="open"/>'
+        '<service name="unknown"/></port>'
+    )
+
+
+@pytest.mark.parametrize(
+    "nmap_agent_banner_script",
+    [{"identify_web_port_services": False}],
+    indirect=True,
+)
+def testNmapAgent_whenIpOpenPortsExceedArgumentBudget_scansEveryChunkWithoutOsDetection(
+    nmap_agent_banner_script: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    ipv4_msg: message.Message,
+) -> None:
+    """The service scan of an IP is spread over several scans, which together cover every open port."""
+    mocker.patch.object(nmap_options, "MAX_PORTS_ARGUMENT_LENGTH", 6)
+
+    scans_options = _process_ip(
+        nmap_agent_banner_script,
+        mocker,
+        ipv4_msg,
+        [
+            _ip_scan_output(
+                "".join(
+                    build_unknown_port_xml(port)
+                    for port in ["22", "24", "26", "80", "443"]
+                ),
+                LINUX_OS_XML,
+            ),
+            _ip_scan_output(
+                build_unknown_port_xml("22") + build_unknown_port_xml("24")
+            ),
+            _ip_scan_output(build_unknown_port_xml("26")),
+        ],
+    )
+
+    assert [o.ports for o in scans_options[1:]] == ["22,24", "26"]
+    assert [o.os_detection for o in scans_options] == [True, False, False]
+    assert {
+        (m.data["port"], m.data["service"])
+        for m in agent_mock
+        if m.selector == "v3.asset.ip.v4.port.service"
+    } == {
+        (22, "unknown"),
+        (24, "unknown"),
+        (26, "unknown"),
+        (80, "http"),
+        (443, "https"),
+    }
