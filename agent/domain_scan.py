@@ -72,15 +72,14 @@ def scan_domain(
 
     Raises:
         subprocess.CalledProcessError: an nmap command failed and no IP was scanned.
-        nmap_wrapper.OutputParsingError: a discovery output could not be parsed and no IP was
-            scanned.
+        nmap_wrapper.Error: the open ports of an IP could not be discovered and no IP was scanned.
     """
     ips = resolve_ips(domain_name=domain_name)
     if len(ips) == 0:
         logger.info("could not resolve %s, skipping it", domain_name)
         return None
     results: list[tuple[dict[str, Any], str]] = []
-    errors: list[subprocess.CalledProcessError | nmap_wrapper.OutputParsingError] = []
+    errors: list[subprocess.CalledProcessError | nmap_wrapper.Error] = []
     for ip in ips:
         try:
             result = _scan_domain_on_ip(
@@ -92,10 +91,7 @@ def scan_domain(
                 reuse_tls_service_scan=reuse_tls_service_scan,
                 identify_web_port_services=identify_web_port_services,
             )
-        except (
-            subprocess.CalledProcessError,
-            nmap_wrapper.OutputParsingError,
-        ) as e:
+        except (subprocess.CalledProcessError, nmap_wrapper.Error) as e:
             logger.warning("could not scan %s on %s: %s", domain_name, ip, e)
             errors.append(e)
             continue
@@ -124,6 +120,9 @@ def scan_ip(
     Returns:
         The XML and normal results of the ports-only scan, with the entries of the service scan in place of
         the ports it covered; only the ports-only scan when the service scan fails.
+
+    Raises:
+        nmap_wrapper.NoRouteError: nmap has no route to the IP.
     """
     discovery_options = dataclasses.replace(
         nmap_options.get_port_discovery_options(options=options),
@@ -170,7 +169,7 @@ def _scan_ip_services(
         service_result = nmap_wrapper.NmapWrapper(options=options).scan_hosts(
             hosts=ip, mask=mask
         )
-    except subprocess.CalledProcessError as e:
+    except (subprocess.CalledProcessError, nmap_wrapper.NoRouteError) as e:
         logger.warning(
             "could not scan the services of %s, keeping its ports-only scan: %s", ip, e
         )

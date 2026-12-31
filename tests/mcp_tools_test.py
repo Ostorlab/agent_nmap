@@ -151,6 +151,20 @@ def testScan_whenDiscoveryOutputCannotBeParsed_raisesAndDoesNotCacheIp(
     assert scan_domain_mock.call_count == 0
 
 
+def testScan_whenNoRouteToIpv6Address_raisesCalledToolError(
+    mocker: plugin.MockerFixture,
+    agent_persist_mock: dict[str | bytes, Any],
+) -> None:
+    scan = mcp_tools.NmapTools(redis_url="redis://localhost:6379").scan
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_hosts",
+        side_effect=nmap_wrapper.NoRouteError("no route"),
+    )
+
+    with pytest.raises(mcp_tools.CalledToolError):
+        scan("2001:db8::3")
+
+
 def testRun_whenRedisUrlGiven_startsServerAsModuleFromAppDirectory(
     mocker: plugin.MockerFixture,
 ) -> None:

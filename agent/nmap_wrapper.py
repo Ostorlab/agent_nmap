@@ -13,12 +13,21 @@ from agent import result_parser
 
 XML_OUTPUT_PATH = "/tmp/xmloutput"
 NORMAL_OUTPUT_PATH = "/tmp/normal"
+NO_ROUTE_REASONS = {"net-unreach"}
 
 logger = logging.getLogger(__name__)
 
 
-class OutputParsingError(Exception):
+class Error(Exception):
+    """Base error of the nmap wrapper."""
+
+
+class OutputParsingError(Error):
     """Error when the XML output of an nmap scan cannot be parsed."""
+
+
+class NoRouteError(Error):
+    """Error when nmap has no route to its target, so its open ports are unknown."""
 
 
 def parse_output(xml_output: str) -> dict[str, Any]:
@@ -38,6 +47,18 @@ def parse_output(xml_output: str) -> dict[str, Any]:
             "Error parsing XML output: %s - XML output: %s", parsing_error, xml_output
         )
         return {}
+
+
+def _raise_if_no_route(scan_results: dict[str, Any], target: str) -> None:
+    """Raise when nmap had no route to the target, which it does not report as a failure.
+
+    A SYN scan skips the target and counts no host. A connect scan reports the host with every port unreachable.
+    """
+    if (
+        result_parser.get_hosts_count(scan_results=scan_results) == 0
+        or result_parser.get_port_reasons(scan_results=scan_results) == NO_ROUTE_REASONS
+    ):
+        raise NoRouteError(f"nmap has no route to {target}")
 
 
 class NmapWrapper:
@@ -111,6 +132,9 @@ class NmapWrapper:
 
         Returns:
             result of the scan.
+
+        Raises:
+            NoRouteError: nmap has no route to the hosts.
         """
         logger.info("running the nmap scan")
         command = self.construct_command_host(hosts, mask)
@@ -119,6 +143,7 @@ class NmapWrapper:
 
         with open(XML_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             scan_results = parse_output(o.read())
+        _raise_if_no_route(scan_results=scan_results, target=f"{hosts}/{mask}")
 
         with open(NORMAL_OUTPUT_PATH, "r", encoding="utf-8", errors="replace") as o:
             normal_results = o.read()
@@ -136,6 +161,7 @@ class NmapWrapper:
 
         Raises:
             OutputParsingError: the XML output could not be parsed, so the open ports are unknown.
+            NoRouteError: nmap has no route to the host, so the open ports are unknown.
         """
         mask = 32 if ipaddress.ip_address(address=host).version == 4 else 128
         logger.info("discovering open ports of %s", host)
@@ -147,6 +173,7 @@ class NmapWrapper:
 
         if scan_results == {}:
             raise OutputParsingError(f"could not parse the nmap output of {host}")
+        _raise_if_no_route(scan_results=scan_results, target=host)
 
         return result_parser.get_open_ports(scan_results=scan_results)
 

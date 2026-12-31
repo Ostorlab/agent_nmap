@@ -142,8 +142,8 @@ def _do_scan(target: str, persist: persist_mixin.AgentPersistMixin) -> dict[str,
     except subprocess.CalledProcessError as e:
         logger.error("Nmap command failed to scan target %s", target)
         raise CalledToolError from e
-    except nmap_wrapper.OutputParsingError as e:
-        logger.error("could not discover the open ports of %s: %s", target, e)
+    except nmap_wrapper.Error as e:
+        logger.error("could not scan target %s: %s", target, e)
         raise CalledToolError from e
 
 
