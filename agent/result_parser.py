@@ -62,6 +62,15 @@ class DomainNameServiceLibraryFingerprint(TypedDict):
 BLACKLISTED_SERVICES = ["tcpwrapped"]
 
 
+def _as_list(value: Any) -> list[Any]:
+    """The entries of an nmap XML element, which is a dict for one entry and empty for none."""
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return value
+    return []
+
+
 def get_domain_name_services(
     scan_results: dict[str, Any], domain_name: str
 ) -> list[DomainNameService]:
@@ -127,6 +136,27 @@ def get_open_ports(scan_results: dict[str, Any]) -> list[str]:
             if (port.get("state") or {}).get("@state") == "open":
                 open_ports.add(port.get("@portid", ""))
     return sorted((p for p in open_ports if p != ""), key=int)
+
+
+def get_hosts_count(scan_results: dict[str, Any]) -> int | None:
+    """Returns the number of hosts nmap counted in a scan result, up or down, None when it is missing."""
+    nmaprun = scan_results.get("nmaprun") or {}
+    hosts = (nmaprun.get("runstats") or {}).get("hosts") or {}
+    total = hosts.get("@total")
+    return int(total) if total is not None else None
+
+
+def get_port_reasons(scan_results: dict[str, Any]) -> set[str]:
+    """Returns the reasons nmap gives for the states of all the ports of a scan result."""
+    reasons: set[str] = set()
+    for host in _as_list((scan_results.get("nmaprun") or {}).get("host")):
+        ports = host.get("ports") or {}
+        for port in _as_list(ports.get("port")):
+            reasons.add((port.get("state") or {}).get("@reason", ""))
+        for extra_ports in _as_list(ports.get("extraports")):
+            for extra_reason in _as_list(extra_ports.get("extrareasons")):
+                reasons.add(extra_reason.get("@reason", ""))
+    return reasons
 
 
 def get_os_fingerprints(scan_results: dict[str, Any]) -> list[OSFingerprint]:

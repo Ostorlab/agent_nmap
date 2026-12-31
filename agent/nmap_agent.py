@@ -226,6 +226,9 @@ class NmapAgent(
                 except subprocess.CalledProcessError:
                     logger.error("Nmap command failed to scan host %s", host)
                     continue
+                except nmap_wrapper.NoRouteError as e:
+                    logger.error("could not scan host %s: %s", host, e)
+                    continue
                 logger.info("scan results %s", scan_results)
 
                 self._emit_services(scan_results, domain_name)
@@ -246,7 +249,7 @@ class NmapAgent(
             except subprocess.CalledProcessError:
                 logger.error("Nmap command failed to scan domain name %s", domain_name)
                 return
-            except nmap_wrapper.OutputParsingError as e:
+            except nmap_wrapper.Error as e:
                 logger.error(
                     "could not discover the open ports of %s: %s", domain_name, e
                 )

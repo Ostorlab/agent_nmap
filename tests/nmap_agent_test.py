@@ -2618,6 +2618,69 @@ def testNmapAgent_whenDomainHasIpv4AndIpv6_scansIpv4ThenIpv6(
     ]
 
 
+def testNmapAgent_whenNoRouteToIpv6OfDomain_keepsIpv4ResultsAndDoesNotCacheIpv6(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    domain_msg: message.Message,
+    mocker: plugin.MockerFixture,
+    fake_output: None | dict[str, str],
+    tmp_path: pathlib.Path,
+) -> None:
+    mocker.patch.object(domain_scan, "HOSTS_FILE_PATH", str(tmp_path / "hosts"))
+    mocker.patch(
+        "socket.getaddrinfo",
+        side_effect=[
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.3", 0))],
+            [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::3", 0, 0, 0))],
+        ],
+    )
+    mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.discover_open_ports",
+        side_effect=[["443"], nmap_wrapper.NoRouteError("no route")],
+    )
+    scan_domain_mock = mocker.patch(
+        "agent.nmap_wrapper.NmapWrapper.scan_domain",
+        return_value=(fake_output, HUMAN_OUTPUT),
+    )
+
+    nmap_test_agent.process(domain_msg)
+
+    assert scan_domain_mock.call_count == 1
+    assert len(agent_mock) > 0
+    ports = nmap_test_agent.hash_get(domain_scan.OPEN_PORTS_CACHE_KEY, "10.0.0.3")
+    assert ports == b"443"
+    assert (
+        nmap_test_agent.hash_get(domain_scan.OPEN_PORTS_CACHE_KEY, "2001:db8::3")
+        is None
+    )
+
+
+def testNmapAgent_whenNoRouteToIpv6Host_logsErrorAndEmitsNothing(
+    nmap_test_agent: nmap_agent.NmapAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    mocker.patch("subprocess.run")
+    mocker.patch(
+        "agent.nmap_wrapper.parse_output",
+        return_value={"nmaprun": {"runstats": {"hosts": {"@total": "0"}}}},
+    )
+    mocker.patch("builtins.open", mocker.mock_open(read_data=""))
+
+    nmap_test_agent.process(
+        message.Message.from_data(
+            selector="v3.asset.ip.v6",
+            data={"version": 6, "host": "2001:db8::3", "mask": "128"},
+        )
+    )
+
+    assert "could not scan host 2001:db8::3: nmap has no route" in caplog.text
+    assert len(agent_mock) == 0
+
+
 def testNmapAgent_whenScanningDomain_removesPinFromHostsFileAfterScan(
     nmap_test_agent: nmap_agent.NmapAgent,
     agent_mock: list[message.Message],

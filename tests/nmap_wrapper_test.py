@@ -395,6 +395,60 @@ def testNmapWrapper_whenDiscoveryOutputCannotBeParsed_raisesOutputParsingError(
         client.discover_open_ports("35.219.200.16")
 
 
+NO_ROUTE_SYN_SCAN_XML = (
+    '<nmaprun><target specification="2001:db8::3" status="skipped" reason="invalid"/>'
+    '<runstats><hosts up="0" down="0" total="0"/></runstats></nmaprun>'
+)
+NO_ROUTE_CONNECT_SCAN_XML = (
+    '<nmaprun><host><status state="up" reason="user-set"/><ports>'
+    '<extraports state="filtered" count="65535">'
+    '<extrareasons reason="net-unreach" count="65535"/></extraports>'
+    '<port protocol="tcp" portid="80">'
+    '<state state="filtered" reason="net-unreach"/></port></ports></host>'
+    '<runstats><hosts up="1" down="0" total="1"/></runstats></nmaprun>'
+)
+DOWN_HOST_XML = (
+    '<nmaprun><host><status state="down" reason="no-response"/></host>'
+    '<runstats><hosts up="0" down="1" total="1"/></runstats></nmaprun>'
+)
+FILTERED_HOST_XML = (
+    '<nmaprun><host><status state="up" reason="user-set"/><ports>'
+    '<extraports state="filtered" count="65535">'
+    '<extrareasons reason="no-response" count="65534"/>'
+    '<extrareasons reason="net-unreach" count="1"/></extraports></ports></host>'
+    '<runstats><hosts up="1" down="0" total="1"/></runstats></nmaprun>'
+)
+
+
+@pytest.mark.parametrize(
+    "xml_output", [NO_ROUTE_SYN_SCAN_XML, NO_ROUTE_CONNECT_SCAN_XML]
+)
+def testNmapWrapper_whenNoRouteToTarget_raisesNoRouteError(
+    mocker: plugin.MockerFixture, xml_output: str
+) -> None:
+    """Nmap exits with 0 when it has no route, which must not read as a target without open ports."""
+    mocker.patch("subprocess.run")
+    mocker.patch("builtins.open", mocker.mock_open(read_data=xml_output))
+    client = nmap_wrapper.NmapWrapper(nmap_options.NmapOptions(ports="0-65535"))
+
+    with pytest.raises(nmap_wrapper.NoRouteError, match="no route to 2001:db8::3"):
+        client.discover_open_ports("2001:db8::3")
+    with pytest.raises(nmap_wrapper.NoRouteError, match="no route to 2001:db8::3/128"):
+        client.scan_hosts("2001:db8::3", 128)
+
+
+@pytest.mark.parametrize("xml_output", [DOWN_HOST_XML, FILTERED_HOST_XML])
+def testNmapWrapper_whenTargetIsDownOrFiltered_returnsNoOpenPorts(
+    mocker: plugin.MockerFixture, xml_output: str
+) -> None:
+    mocker.patch("subprocess.run")
+    mocker.patch("builtins.open", mocker.mock_open(read_data=xml_output))
+    client = nmap_wrapper.NmapWrapper(nmap_options.NmapOptions(ports="0-65535"))
+
+    assert client.discover_open_ports("2001:db8::3") == []
+    assert "nmaprun" in client.scan_hosts("2001:db8::3", 128)[0]
+
+
 def testNmapWrapper_whenVersionIntensityIsSet_addsVersionIntensityAfterVersionDetection(
     mocker: plugin.MockerFixture,
 ) -> None:
